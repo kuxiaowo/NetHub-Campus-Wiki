@@ -119,6 +119,47 @@ class PublishingFlowTest(unittest.TestCase):
     def _headers(token: str) -> dict[str, str]:
         return {"Cookie": f"{SESSION_COOKIE_NAME}={token}", "Origin": settings.cors_origins[0]}
 
+    def test_friend_links_are_individually_managed_and_keep_their_settings(self):
+        endpoint = "/api/admin/friend-links"
+        admin = self._headers(self.admin_token)
+        public = "/api/friend-links"
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        member = self._headers(self.alice_token)
+        self.assertEqual(self.client.get(endpoint, headers=member).status_code, 403)
+        self.assertEqual(self.client.patch(
+            endpoint + "/page", headers=member, json={"enabled": False}
+        ).status_code, 403)
+        self.assertEqual(self.client.patch(
+            endpoint + "/other", headers=admin, json={"enabled": False}
+        ).status_code, 404)
+        self.assertEqual(self.client.patch(
+            endpoint + "/page", headers=admin, json={"enabled": "false"}
+        ).status_code, 422)
+
+        def toggle(key, enabled):
+            result = self.client.patch(f"{endpoint}/{key}", headers=admin, json={"enabled": enabled})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIs(result.json()[key], enabled)
+
+        def visible():
+            result = self.client.get(public)
+            self.assertEqual(result.headers["cache-control"], "no-store")
+            return result.json()["visible"]
+
+        sites = ["todo", "techx", "cas", "compesistant"]
+        self.assertEqual(visible(), sites)
+        toggle("todo", False)
+        self.assertEqual(visible(), sites[1:])
+        toggle("page", False)
+        self.assertEqual(visible(), [])
+        settings = self.client.get(endpoint, headers=admin).json()
+        self.assertTrue(settings["cas"])
+        self.assertFalse(settings["todo"])
+        toggle("page", True)
+        self.assertEqual(visible(), sites[1:])
+        toggle("todo", True)
+        self.assertEqual(visible(), sites)
+
     def test_00_resource_types_are_fixed_in_code(self) -> None:
         expected = [
             {"value": "yearbook", "label": "Yearbook", "sortOrder": 10},

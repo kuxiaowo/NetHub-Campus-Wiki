@@ -12,7 +12,6 @@
   const darkMedia = global.matchMedia?.('(prefers-color-scheme: dark)');
   const chinese = /[\u3400-\u9fff]/;
   const liveText = new Map();
-  let previousScrollY = 0;
   const skip = 'script, style, textarea, pre, code, svg, [contenteditable], [data-user-content]';
 
   function translate(source) {
@@ -156,30 +155,13 @@
     liveText.set(element, { render, value });
     element.textContent = value;
   }
-  function setupScrollingHeader(header) {
-    const root = document.documentElement;
-    let height = 0;
-    let hidden = 0;
-    function setHidden(pixels) {
-      const next = Math.max(0, Math.min(height, pixels));
-      if (next === hidden) return;
-      hidden = next;
-      root.style.setProperty('--header-scroll-offset', -hidden + 'px');
-    }
-    const setHeaderHeight = () => {
-      const fractionHidden = height ? hidden / height : 0;
-      height = Math.ceil(header.getBoundingClientRect().height);
-      root.style.setProperty('--site-header-height', height + 'px');
-      setHidden(Math.min(global.scrollY, fractionHidden * height));
+  function trackHeaderHeight(header) {
+    const setHeight = () => {
+      const height = Math.ceil(header.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--site-header-height', height + 'px');
     };
-    setHeaderHeight();
-    new ResizeObserver(setHeaderHeight).observe(header);
-    previousScrollY = global.scrollY;
-    global.addEventListener('scroll', () => {
-      const y = Math.max(0, Math.min(global.scrollY, root.scrollHeight - global.innerHeight));
-      setHidden(Math.min(y, hidden + (y - previousScrollY)));
-      previousScrollY = y;
-    }, { passive: true });
+    setHeight();
+    new ResizeObserver(setHeight).observe(header);
   }
   function setLanguage(next) {
     // Track the visible content before translated labels wrap onto different lines.
@@ -209,7 +191,6 @@
       if (atBottom) top = document.documentElement.scrollHeight;
       else if (readingElement?.isConnected) top = global.scrollY + readingElement.getBoundingClientRect().top - previousTop;
       global.scrollTo({ left: x, top, behavior: 'instant' });
-      previousScrollY = global.scrollY;
     }
   }
   function initialize() {
@@ -230,7 +211,7 @@
           </svg>
         </button>`;
       toolbar.append(controls);
-      setupScrollingHeader(toolbar.closest('header'));
+      trackHeaderHeight(toolbar.closest('header'));
       controls.querySelector('[data-language-toggle]').addEventListener('click', () => setLanguage(language === 'en' ? 'zh' : 'en'));
       controls.querySelector('[data-theme-toggle]').addEventListener('click', () => {
         theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';

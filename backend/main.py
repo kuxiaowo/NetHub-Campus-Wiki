@@ -43,6 +43,7 @@ from backend.auth import (
     revoke_sessions,
 )
 from backend.database import get_db_connection
+from backend.friend_links import router as friend_links_router
 from backend.oidc_client import (
     OIDC_STATE_COOKIE,
     OidcClientError,
@@ -120,6 +121,7 @@ app.add_middleware(
 )
 
 app.include_router(admin_router)
+app.include_router(friend_links_router)
 app.include_router(social_router)
 app.include_router(announcements_router)
 

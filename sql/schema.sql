@@ -234,4 +234,9 @@ WHEN NEW.updated_at=OLD.updated_at AND (
  NEW.cas_service IS NOT OLD.cas_service OR NEW.asset_dir IS NOT OLD.asset_dir)
 BEGIN UPDATE projects SET updated_at=CURRENT_TIMESTAMP WHERE id=NEW.id; END;
 
-PRAGMA user_version = 21;
+CREATE TABLE friend_link_visibility (
+  link_key TEXT PRIMARY KEY NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+);
+
+PRAGMA user_version = 22;
