@@ -29,37 +29,18 @@ if __package__ in {None, ""}:
 
 from backend.admin import router as admin_router
 from backend.announcements import router as announcements_router
-from backend.comments import router as comments_router
-from backend.community_features import router as community_features_router
-from backend.moderation import router as moderation_router
-from backend.messaging import router as messaging_router
-from backend.project_updates import router as project_updates_router
 from backend.social import router as social_router
 from backend.config import settings, validate_runtime_settings
 from backend.auth import (
     SESSION_COOKIE_NAME,
-    TURNSTILE_SESSION_WINDOW_SECONDS,
-    authenticate_user,
-    change_user_password,
-    create_access_token,
     create_session,
     analytics_subject_from_token,
-    create_user,
     get_current_user,
     get_current_user_from_token,
     get_optional_current_user,
     provision_oidc_user,
     revoke_session,
     revoke_sessions,
-    update_username,
-    turnstile_session_is_fresh,
-)
-from backend.auth_rate_limit import (
-    clear_login_failures,
-    enforce_login_request,
-    enforce_password_change_request,
-    enforce_register_request,
-    record_login_failure,
 )
 from backend.database import get_db_connection
 from backend.oidc_client import (
@@ -86,10 +67,7 @@ from backend.resources import (
     list_resources,
 )
 from backend.schemas import (
-    ChangePasswordRequest,
     HealthResponse,
-    LoginRequest,
-    LoginResponse,
     MetaResponse,
     PhotoActivityListResponse,
     PhotoActivityDetailResponse,
@@ -99,8 +77,6 @@ from backend.schemas import (
     ResourceListResponse,
     ResourceDetailResponse,
     ResourceMetaResponse,
-    RegisterRequest,
-    UpdateCurrentUserRequest,
     User,
     YearbookDetailResponse,
 )
@@ -130,10 +106,7 @@ app = FastAPI(
         {"name": "content", "description": "首页内容接口。"},
         {"name": "projects", "description": "CAS 项目库查询接口。"},
         {"name": "resources", "description": "资源中心和活动照片查询接口。"},
-        {"name": "social", "description": "用户资料、关注、黑名单和管理员维护的人员账号绑定。"},
-        {"name": "messages", "description": "一对一私信、动态限流和实时消息。"},
         {"name": "announcements", "description": "公告列表、详情和后台维护。"},
-        {"name": "comments", "description": "公告、项目和资源共用留言区。"},
     ],
 )
 
@@ -146,16 +119,9 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-app.include_router(community_features_router)
 app.include_router(admin_router)
-app.include_router(project_updates_router)
 app.include_router(social_router)
-app.include_router(messaging_router)
 app.include_router(announcements_router)
-app.include_router(comments_router)
-app.include_router(moderation_router)
-from backend.content_review import router as content_review_router
-app.include_router(content_review_router)
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -186,7 +152,10 @@ async def cookie_session_security(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
-    if request.url.path.startswith(("/api/auth", "/api/admin", "/api/comments", "/api/system-notifications", "/api/message-center", "/api/comment-notifications", "/api/content-submissions")):
+    endpoint = request.scope.get("endpoint")
+    if endpoint and request.method in {"POST","PUT","DELETE","PATCH"}:
+        response.headers["X-Nethub-Operation"] = endpoint.__name__
+    if request.url.path.startswith(("/api/auth", "/api/admin")):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -286,39 +255,6 @@ def health():
         return {"ok": False, "message": "数据库连接失败", "detail": str(exc)}
 
 
-@app.post("/api/auth/register", response_model=User, tags=["auth"])
-def register(payload: RegisterRequest, request: Request):
-    """Legacy local registration; disabled whenever OIDC is configured."""
-
-    if settings.oidc_client_secret:
-        raise HTTPException(status_code=410, detail="本地注册已关闭，请使用 NetHub Accounts")
-
-    enforce_register_request(request)
-    return create_user(
-        username=payload.username,
-        password=payload.password,
-        display_name=payload.displayName,
-    )
-
-
-@app.post("/api/auth/login", response_model=LoginResponse, tags=["auth"])
-def login(payload: LoginRequest, request: Request):
-    """Legacy local login; disabled whenever OIDC is configured."""
-
-    if settings.oidc_client_secret:
-        raise HTTPException(status_code=410, detail="本地密码登录已关闭，请使用 NetHub Accounts")
-
-    rate_config = enforce_login_request(request, payload.username)
-    try:
-        user = authenticate_user(payload.username, payload.password)
-    except HTTPException as error:
-        if error.status_code == 401:
-            record_login_failure(payload.username, rate_config)
-        raise
-    clear_login_failures(payload.username)
-    return {"accessToken": create_access_token(user), "tokenType": "bearer", "user": user}
-
-
 @app.get("/api/auth/me", response_model=User, tags=["auth"])
 def current_user(user: dict = Depends(get_current_user)):
     """Return the local member bound to the current HttpOnly session."""
@@ -336,37 +272,10 @@ def analytics_subject(request: Request):
     return response
 
 
-@app.patch("/api/auth/me", response_model=User, tags=["auth"])
-def update_current_user(payload: UpdateCurrentUserRequest, user: dict = Depends(get_current_user)):
-    """修改当前登录用户的昵称。"""
-
-    return update_username(user_id=user["id"], username=payload.username)
-
-
-@app.patch("/api/auth/password", response_model=User, tags=["auth"])
-def change_password(
-    payload: ChangePasswordRequest,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """修改当前登录用户密码，必须提供原密码。"""
-
-    if settings.oidc_client_secret:
-        raise HTTPException(status_code=410, detail="密码请在 NetHub Accounts 修改")
-
-    enforce_password_change_request(request, user["id"])
-    return change_user_password(
-        user_id=user["id"],
-        current_password=payload.currentPassword,
-        new_password=payload.newPassword,
-    )
-
-
 @app.get("/api/auth/login", tags=["auth"])
 def oidc_login(
     return_to: str | None = Query(default=None, alias="returnTo"),
     prompt: str | None = Query(default=None),
-    screen_hint: str | None = Query(default=None, alias="screenHint"),
 ):
     """Start Authorization Code + PKCE at NetHub Accounts."""
 
@@ -374,7 +283,6 @@ def oidc_login(
         authorization_url, state = begin_login(
             return_to,
             prompt="none" if prompt == "none" else None,
-            screen_hint="signup" if screen_hint == "signup" else None,
         )
     except OidcClientError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -419,12 +327,12 @@ def oidc_callback(
         )
         phase = "member"
         user = provision_oidc_user(
-            auth_sub=identity["sub"],
+            sub=identity["sub"],
             preferred_username=identity["preferred_username"],
             display_name=identity["name"],
         )
         phase = "session"
-        token = create_session(user["id"], auth_sub=identity["sub"], sid=identity["sid"])
+        token = create_session(user["id"], sub=identity["sub"], sid=identity["sid"])
     except OidcLoginAttemptError as exc:
         logger.warning("OIDC callback rejected during %s: %s", phase, exc)
         return HTMLResponse(f"登录未完成：{escape(str(exc))}", status_code=400)
@@ -469,25 +377,10 @@ def backchannel_logout(logout_token: str = Form(...)):
     except OidcClientError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     revoked = revoke_sessions(
-        auth_sub=str(claims["sub"]) if claims.get("sub") else None,
+        sub=str(claims["sub"]) if claims.get("sub") else None,
         sid=str(claims["sid"]) if claims.get("sid") else None,
     )
     return {"ok": True, "revoked": revoked}
-
-
-@app.get("/api/turnstile/config", tags=["system"])
-def turnstile_config(
-    request: Request,
-    response: Response,
-    user: dict | None = Depends(get_optional_current_user),
-):
-    response.headers["Cache-Control"] = "no-store"
-    session_id = getattr(request.state, "auth_session_id", None) if user else None
-    return {
-        "siteKey": settings.turnstile_site_key,
-        "sessionVerified": turnstile_session_is_fresh(session_id),
-        "sessionWindowSeconds": TURNSTILE_SESSION_WINDOW_SECONDS,
-    }
 
 
 @app.get("/api/meta", response_model=MetaResponse, tags=["projects"])

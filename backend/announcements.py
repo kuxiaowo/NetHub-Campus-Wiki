@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.auth import get_current_user, public_user_identity
 from backend.database import get_db_connection
-from backend.community_features import community_features
 
 router = APIRouter(prefix="/api", tags=["announcements"])
 ANNOUNCEMENT_STATUSES = {"published", "archived"}
@@ -28,7 +27,6 @@ def _announcement_dict(row: dict[str, Any], *, include_content: bool = False) ->
         "status": row["status"],
         "isPinned": bool(row.get("is_pinned")),
         "viewCount": int(row.get("view_count") or 0),
-        "commentCount": int(row.get("comment_count") or 0),
         "publishedAt": row.get("published_at"),
         "createdAt": row.get("created_at"),
         "updatedAt": row.get("updated_at"),
@@ -95,26 +93,19 @@ def list_announcements(
         params.extend([keyword, keyword, keyword])
     where_sql = " AND ".join(where)
     offset = (page - 1) * page_size
-    comments_enabled = community_features()["comments"]
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(f"SELECT COUNT(*) AS total FROM announcements a WHERE {where_sql}", params)
             total = cursor.fetchone()["total"]
             cursor.execute(
                 f"""
-                SELECT a.*,
-                  (
-                    SELECT COUNT(*) FROM comments c
-                    WHERE %s AND c.target_type = 'announcement'
-                      AND c.target_id = a.id
-                      AND c.status = 'visible'
-                  ) AS comment_count
+                SELECT a.*
                 FROM announcements a
                 WHERE {where_sql}
                 ORDER BY a.is_pinned DESC, a.published_at DESC, a.id DESC
                 LIMIT %s OFFSET %s
                 """,
-                [comments_enabled, *params, page_size, offset],
+                [*params, page_size, offset],
             )
             rows = cursor.fetchall()
     return {
@@ -131,7 +122,6 @@ def announcement_detail(
     announcement_id: int,
     track: bool = Query(default=True),
 ):
-    comments_enabled = community_features()["comments"]
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             if track:
@@ -148,16 +138,9 @@ def announcement_detail(
                 SELECT a.*,
                   u.id AS author_id,
                   u.username AS author_username,
-                  u.display_name AS author_display_name,
-                  u.avatar_url AS author_avatar_url,
-                  u.auth_sub AS author_auth_sub,
-                  u.deleted_at AS author_deleted_at,
-                  (
-                    SELECT COUNT(*) FROM comments c
-                    WHERE %s AND c.target_type = 'announcement'
-                      AND c.target_id = a.id
-                      AND c.status = 'visible'
-                  ) AS comment_count
+                  u.nickname AS author_display_name, NULL AS author_avatar_url,
+                  u.sub AS author_auth_sub,
+                  u.deleted_at AS author_deleted_at
                 FROM announcements a
                 LEFT JOIN users u ON u.id = a.created_by
                 WHERE a.id = %s
@@ -165,7 +148,7 @@ def announcement_detail(
                   AND a.published_at <= CURRENT_TIMESTAMP
                 LIMIT 1
                 """,
-                (comments_enabled, announcement_id),
+                (announcement_id,),
             )
             row = cursor.fetchone()
     if row is None:
@@ -179,13 +162,7 @@ def admin_list_announcements(_: dict[str, Any] = Depends(_require_admin)):
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT a.*,
-                  (
-                    SELECT COUNT(*) FROM comments c
-                    WHERE c.target_type = 'announcement'
-                      AND c.target_id = a.id
-                      AND c.status = 'visible'
-                  ) AS comment_count
+                SELECT a.*
                 FROM announcements a
                 ORDER BY a.is_pinned DESC, a.created_at DESC, a.id DESC
                 """
@@ -264,22 +241,6 @@ def admin_delete_announcement(
 ):
     with get_db_connection() as conn:
         results = conn.batch([
-            (
-                """
-                DELETE FROM comment_notifications
-                WHERE target_type = 'announcement' AND target_id = %s
-                  AND EXISTS (SELECT 1 FROM announcements WHERE id = %s)
-                """,
-                (announcement_id, announcement_id),
-            ),
-            (
-                """
-                DELETE FROM comments
-                WHERE target_type = 'announcement' AND target_id = %s
-                  AND EXISTS (SELECT 1 FROM announcements WHERE id = %s)
-                """,
-                (announcement_id, announcement_id),
-            ),
             ("DELETE FROM announcements WHERE id = %s", (announcement_id,)),
         ])
         if int((results[-1].get("meta") or {}).get("changes", 0)) == 0:

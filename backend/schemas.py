@@ -11,7 +11,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.auth_policy import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 
 
 class HealthResponse(BaseModel):
@@ -30,59 +29,14 @@ class User(BaseModel):
     username: str
     displayName: str | None = None
     avatarUrl: str | None = None
-    bio: str = ""
     role: str = Field(pattern="^(admin|user)$")
     isActive: bool
     campusVerified: bool = False
-    messagingPermission: str = Field(
-        default="everyone",
-        pattern="^(everyone|following|mutual|nobody)$",
-    )
     linkedPersonId: int | None = None
     createdAt: datetime | None = None
 
 
     email_verified: bool = Field(default=False, alias="emailVerified")
-    is_muted: bool = Field(default=False, alias="isMuted")
-    muted_until: int | None = Field(default=None, alias="mutedUntil")
-    mute_reason: str = Field(default="", alias="muteReason")
-
-class RegisterRequest(BaseModel):
-    """用户注册请求。"""
-
-    username: str = Field(min_length=3, max_length=32)
-    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
-    displayName: str | None = Field(default=None, max_length=80)
-
-
-class LoginRequest(BaseModel):
-    """用户登录请求。"""
-
-    username: str
-    password: str = Field(max_length=PASSWORD_MAX_LENGTH)
-
-
-class ChangePasswordRequest(BaseModel):
-    """当前用户修改密码请求。"""
-
-    currentPassword: str = Field(max_length=PASSWORD_MAX_LENGTH)
-    newPassword: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
-
-
-class UpdateCurrentUserRequest(BaseModel):
-    """当前用户资料更新请求。"""
-
-    username: str = Field(min_length=3, max_length=32)
-
-
-class LoginResponse(BaseModel):
-    """登录成功响应。"""
-
-    accessToken: str
-    tokenType: str = "bearer"
-    user: User
-
-
 class MetaResponse(BaseModel):
     """项目筛选元数据响应。"""
 

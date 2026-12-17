@@ -52,7 +52,13 @@ def read_account_status(issuer, client_id, client_secret, sub):
                 or type(data.get("emailVerified")) is not bool
             ):
                 raise ValueError("Invalid account status response")
-            return {"active": data["active"], "emailVerified": data["emailVerified"]}
+            for key, limit in (("username", 32), ("nickname", 80)):
+                if data["active"] and (not isinstance(data.get(key), str)
+                        or not 1 <= len(data[key].strip()) <= limit):
+                    raise ValueError("Missing or invalid central identity")
+            if not data["active"]:
+                return {"active": False, "emailVerified": data["emailVerified"]}
+            return {key: data.get(key) for key in ("active", "emailVerified", "username", "nickname")}
     except HTTPError as exc:
         if exc.code == 404:
             return {"active": False, "emailVerified": False}

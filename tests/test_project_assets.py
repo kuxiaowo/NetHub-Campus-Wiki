@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
-import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -100,48 +98,6 @@ class ProjectAssetStorageTest(unittest.TestCase):
         with self.assertRaises(ProjectAssetError):
             normalize_relative_image_path("https://example.com/photo.png", "/CAS/__asset_rules_test__/")
 
-    def test_version_8_backfill_infers_directory_and_relative_paths(self) -> None:
-        from backend.database import _backfill_project_assets, _dict_row_factory
-
-        connection = sqlite3.connect(":memory:")
-        connection.row_factory = _dict_row_factory
-        connection.executescript(
-            """
-            CREATE TABLE projects (
-              id INTEGER PRIMARY KEY,
-              icon TEXT,
-              updates TEXT
-            );
-            INSERT INTO projects (id, icon, updates)
-            VALUES (
-              1,
-              '/CAS/__asset_rules_test__/icon.png',
-              '[{"content":"旧动态","images":["/CAS/__asset_rules_test__/activities/one.jpg"]}]'
-            );
-            INSERT INTO projects (id, icon, updates)
-            VALUES (2, 'https://example.com/icon.png', '[]');
-            PRAGMA user_version = 7;
-            """
-        )
-        migration = (
-            Path(__file__).resolve().parents[1]
-            / "sql"
-            / "migrations"
-            / "008_project_asset_directories.sql"
-        ).read_text(encoding="utf-8")
-        connection.executescript(migration)
-        _backfill_project_assets(connection)
-
-        migrated = connection.execute("SELECT * FROM projects WHERE id = 1").fetchone()
-        self.assertEqual(connection.execute("PRAGMA user_version").fetchone()["user_version"], 8)
-        self.assertEqual(migrated["asset_dir"], "/CAS/__asset_rules_test__/")
-        updates = json.loads(migrated["updates"])
-        self.assertRegex(updates[0]["id"], r"^[a-f0-9]{32}$")
-        self.assertEqual(updates[0]["images"], ["activities/one.jpg"])
-        unresolved = connection.execute("SELECT * FROM projects WHERE id = 2").fetchone()
-        self.assertIsNone(unresolved["asset_dir"])
-        self.assertEqual(unresolved["icon"], "https://example.com/icon.png")
-        connection.close()
 
 
 if __name__ == "__main__":

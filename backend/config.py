@@ -102,7 +102,6 @@ class Settings:
         "OIDC_ISSUER", "https://auth.nethub.wiki"
     ).strip().rstrip("/")
     oidc_client_id: str = os.getenv("OIDC_CLIENT_ID", "campus-wiki").strip()
-    community_features_url: str = os.getenv("COMMUNITY_FEATURES_URL", "").strip()
     oidc_client_secret: str = os.getenv("OIDC_CLIENT_SECRET", "").strip()
     oidc_redirect_uri: str = os.getenv(
         "OIDC_REDIRECT_URI", "http://127.0.0.1:3100/api/auth/callback"
@@ -110,8 +109,6 @@ class Settings:
     frontend_base_url: str = os.getenv(
         "FRONTEND_BASE_URL", "http://127.0.0.1:3200"
     ).strip().rstrip("/")
-    turnstile_site_key: str = os.getenv("TURNSTILE_SITE_KEY", "").strip()
-    turnstile_secret_key: str = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
     auth_cookie_secure: bool = _env_bool("AUTH_COOKIE_SECURE", True)
     auth_session_idle_seconds: int = _env_int(
         "AUTH_SESSION_IDLE_SECONDS", 7 * 24 * 60 * 60, minimum=300
@@ -132,9 +129,6 @@ class Settings:
     project_photo_max_bytes: int = (
         min(_env_int("PROJECT_PHOTO_MAX_MB", 5, minimum=1), 5) * MEBIBYTE
     )
-    avatar_upload_max_bytes: int = _env_int("AVATAR_UPLOAD_MAX_MB", 5, minimum=1) * MEBIBYTE
-    avatar_size_px: int = _env_int("AVATAR_SIZE_PX", 512, minimum=64)
-    avatar_webp_quality: int = _env_int("AVATAR_WEBP_QUALITY", 85, minimum=1)
     data_import_max_bytes: int = _env_int("DATA_IMPORT_MAX_MB", 5, minimum=1) * MEBIBYTE
     thumbnail_max_width: int = _env_int("THUMBNAIL_MAX_WIDTH", 640, minimum=1)
     thumbnail_max_height: int = _env_int("THUMBNAIL_MAX_HEIGHT", 640, minimum=1)
@@ -146,11 +140,6 @@ class Settings:
     resource_hot_throttle_seconds: float = _env_float(
         "RESOURCE_HOT_THROTTLE_SECONDS", 5, minimum=0
     )
-    message_max_length: int = _env_int("MESSAGE_MAX_LENGTH", 2000, minimum=1)
-    message_rate_per_minute: int = _env_int("MESSAGE_RATE_PER_MINUTE", 30, minimum=1)
-    stream_ticket_ttl_seconds: int = _env_int("STREAM_TICKET_TTL_SECONDS", 60, minimum=1)
-    comment_max_length: int = _env_int("COMMENT_MAX_LENGTH", 1000, minimum=1)
-    comment_rate_per_minute: int = _env_int("COMMENT_RATE_PER_MINUTE", 10, minimum=1)
     cors_origins: tuple[str, ...] = tuple(
         # CORS_ORIGINS 使用逗号分隔；默认允许从任意网卡地址打开的前端。
         origin.strip()
@@ -193,10 +182,6 @@ def validate_runtime_settings() -> None:
         raise RuntimeError("API_PORT 必须在 1-65535 之间")
     if settings.app_environment not in {"production", "development", "test"}:
         raise RuntimeError("APP_ENV 必须是 production、development 或 test")
-    if settings.app_environment == "production" and (
-        not settings.turnstile_site_key or not settings.turnstile_secret_key
-    ):
-        raise RuntimeError("生产环境必须配置 TURNSTILE_SITE_KEY 和 TURNSTILE_SECRET_KEY")
     if settings.media_storage_backend not in {"r2", "local"}:
         raise RuntimeError("MEDIA_STORAGE_BACKEND 必须是 r2 或 local")
     if settings.media_storage_backend == "local" and settings.app_environment == "production":

@@ -8,6 +8,7 @@ preserving business fields, counters, ordering and public/external asset paths.
 from __future__ import annotations
 
 import json
+from fastapi import HTTPException
 import re
 import secrets
 from datetime import datetime, timezone
@@ -213,21 +214,6 @@ def _normalize_update(
     images = []
     seen: set[str] = set()
     for index, raw_image in enumerate(_array(item.get("images", []), f"{path}.images", errors)):
-        if isinstance(raw_image, str) and re.fullmatch(r"/api/content-media/[a-f0-9]{32}", raw_image):
-            with get_db_connection() as conn:
-                with conn.cursor() as cursor:
-                    cursor.execute("""SELECT 1 FROM _private_content_media m
-                    JOIN _private_content_submissions s ON s.id=m.submission_id
-                    WHERE m.id=%s AND s.status='published'
-                    AND EXISTS(SELECT 1 FROM project_updates p,json_each(p.images) image WHERE image.value=%s)""",
-                                   (raw_image.rsplit("/", 1)[1], raw_image))
-                    available = cursor.fetchone() is not None
-            if not available:
-                errors.append(_issue(f"{path}.images[{index}]", "审核图片不存在或尚未公开，请使用对应站点的媒体备份"))
-            elif raw_image not in seen:
-                images.append(raw_image)
-                seen.add(raw_image)
-            continue
         if not asset_dir:
             errors.append(_issue(f"{path}.images[{index}]", "项目缺少 assetDir"))
             continue
@@ -657,7 +643,6 @@ def import_transfer_document(document: dict[str, Any], *, operator_id=None) -> d
             )
         with conn.cursor() as cursor:
             cursor.execute("BEGIN IMMEDIATE")
-            cursor.execute("INSERT INTO governance_audit(actor_id,action,details) VALUES(%s,%s,%s)", (operator_id, "data.import", json.dumps({"version": TRANSFER_VERSION})))
             for project in document["projects"]:
                 cursor.execute("SELECT id FROM project_categories WHERE name = %s LIMIT 1", (project["category"],))
                 if cursor.fetchone() is None:

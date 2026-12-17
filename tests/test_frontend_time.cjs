@@ -20,7 +20,6 @@ if (process.argv.includes('--worker')) {
   const context = { Date: FixedDate, Intl, Number, String };
   vm.createContext(context);
   vm.runInContext(functionsBetween('api.js', 'const SITE_TIME_ZONE', 'async function request('), context);
-  vm.runInContext(functionsBetween('messages.js', 'function messageTime(', 'function activityTitle('), context);
   vm.runInContext(functionsBetween('index.js', 'function shortDate(', 'function projectUpdateMediaUrl('), context);
   const get = expression => vm.runInContext(expression, context);
 
@@ -30,9 +29,6 @@ if (process.argv.includes('--worker')) {
   assert.equal(get("parseSiteTimestamp('2026-09-29T11:20:54+0800').toISOString()"), '2026-09-29T03:20:54.000Z');
   assert.equal(get("formatSiteTimestamp('2026-09-29 03:20:54', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })"), '2026/09/29 11:20:54');
   assert.equal(get("formatSiteTimestamp('2026-09-28 20:20:00', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' })"), '2026/09/29 04时');
-  assert.equal(get("messageTime('2026-09-28 20:20:00')"), '04:20');
-  assert.equal(get("messageTime('2026-09-28 15:59:00')"), '09/28');
-  assert.equal(get("fullMessageTime('2026-09-28 20:20:00')"), '09/29 04:20');
   assert.equal(get("formatProjectUpdateDate('2026-09-28')"), '2026/09/28');
   assert.equal(get("formatProjectUpdateDate('2026-09-29 03:20:54')"), '2026/09/29 11:20');
   assert.equal(get("projectUpdateTimestamp('2026-09-28').toISOString()"), '2026-09-28T00:00:00.000Z');
@@ -49,9 +45,6 @@ if (process.argv.includes('--worker')) {
   assert.equal(get("shortDate('2026-10-09 20:30:00')"), '10-10');
   assert.equal(get("shortDate('invalid')"), '');
   process.stdout.write(JSON.stringify({
-    full: get("fullMessageTime('2026-09-28 20:20:00')"),
-    today: get("messageTime('2026-09-28 20:20:00')"),
-    previous: get("messageTime('2026-09-28 15:59:00')"),
     dateOnly: get("formatProjectUpdateDate('2026-09-28')"),
   }));
 } else {

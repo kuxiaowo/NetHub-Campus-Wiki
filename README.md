@@ -111,7 +111,6 @@ systemd 用户服务默认在用户登录后运行。如果还需要“服务器
 - SQLite：`DATABASE_PATH`、连接超时和 busy timeout；
 - 认证：Accounts Issuer/客户端信息、精确回调地址、Cookie 和本地会话有效期；
 - 文件处理：上传/导入大小、照片缓存、缩略图尺寸/质量/超时；
-- 交互限制：热度节流、私信长度/撤回/频率、留言长度/频率。
 
 环境变量优先于 `.env` 中的同名值。修改配置后需要重启对应服务。资源类型、允许的
 文件扩展名和导入格式版本属于程序/安全契约，不作为部署开关。
@@ -166,17 +165,9 @@ wiki.example.com {
 
 对应配置为 `FRONTEND_API_BASE_URL=https://wiki.example.com/api`、`FRONTEND_BASE_URL=https://wiki.example.com`、`CORS_ORIGINS=https://wiki.example.com`、`PUBLIC_MEDIA_BASE_URL=https://wiki.example.com/media` 和 `OIDC_REDIRECT_URI=https://wiki.example.com/api/auth/callback`。
 
-### Accounts 硬切换
+### 首次启用
 
-迁移 014 会停用 Wiki 原有本地开发账号，不把它们导入 Accounts。正式切换前应：
-
-1. 停止 API 服务，并备份 SQLite 主文件及仍存在的 `-wal`、`-shm` 文件；同时备份 `public/` 业务资源。
-2. 在 Accounts 注册精确回调和 Back-Channel Logout 地址，把客户端密钥写入 Wiki `.env`。
-3. 配置 HTTPS、明确的 CORS 来源和 `AUTH_COOKIE_SECURE=true`，再运行初始化脚本应用迁移。
-4. 用一个明确中央账号首次进入 Wiki，然后执行 `python -m backend.grant_admin --auth-sub <中央sub>`；也可以在首次访问前配置 `WIKI_ADMIN_AUTH_SUBS`。
-5. 冒烟验证登录、普通退出、管理员权限和中央“退出所有网站”。切换后不再重新开放旧密码入口。
-
-需要回滚时必须停止服务并整体恢复切换前的数据库备份与旧版本程序，不能只逆向修改 `PRAGMA user_version`。
+数据库路径指向新文件。后端按 sql/schema.sql 创建 v21 数据库。保留旧库以供回滚，不执行迁移。生产使用 HTTPS、明确的 CORS 来源与 AUTH_COOKIE_SECURE=true。各站审计由 Accounts 统一采集。
 
 ## 手动开发运行
 
@@ -232,48 +223,7 @@ python frontend_server.py
 
 ## 数据库结构
 
-当前只保留一个数据库初始化脚本：`sql/schema.sql`。空数据库首次连接时会自动执行该脚本，只写入数据库结构，不写入示例业务数据或账号。初始化后包含这些表：
-
-- `users`：访问过 Wiki 的本地成员。`auth_sub` 唯一关联中央账号，`role` 使用 `admin` / `user` 区分 Wiki 本地权限。
-- `people` / `project_members`：现实人员档案和 CAS 项目成员关系。成员角色、排序和项目内联系方式保存在关系表中；只有管理员可以在 CAS 项目详情的成员区域把人员档案绑定到账号。
-- `user_follows` / `user_blocks`：关注和黑名单关系。
-- `conversations` / `conversation_members` / `messages`：一对一私信、会话状态和消息记录。
-- `announcements`：支持发布、置顶、归档、永久删除和浏览量的公告正文。
-- `comments` / `comment_likes` / `comment_reports`：公告、CAS 项目和资源共用的两级留言、点赞与举报。
-- `comment_notifications`：回复和收到的赞的永久通知、未读状态及原留言定位信息。
-- `projects`：CAS 项目。`icon` 保存项目图标图片 URL；`updates` 使用 JSON 文本保存结构化动态，每条动态包含自己的文字和照片数组。`media` 仅保留用于读取旧数据，新后台不再维护项目级媒体。
-- `project_categories`：CAS 项目库左侧分类。`sortOrder` 是人工排序权重，数字越小越靠前；分类排序不影响项目本身排序。
-- 资源中心类型固定定义在 `backend/resource_types.py`：`yearbook`、`photos`、`teacher`、`other`。这些稳定值会分派到不同处理逻辑，不由数据库动态创建。
-- `resources`：资源中心普通资源卡片。`category` 当前包括 `yearbook`、`teacher`、`other`；活动照片不写入该表，统一来自 `photo_activities`。“老师驾到”使用 `resource_url` 保存浏览器可直接播放的视频文件或直链，`image` 可保存选填的自定义封面；没有自定义封面时，本地视频的接口响应会动态补充首帧缩略图。其他普通资源继续使用 `image` 作为卡片缩略图和详情页封面图。前台卡片展示缩略图，文字只显示标题和年份，点击整张卡片进入资源详情页。
-- `photo_activities`：活动照片分组。`description` 是必填活动简介，用于关键词搜索和活动内容展示；`coverImage` 可选填自定义封面地址，未填写时活动卡片使用目录中按文件名自然排序的第一张照片；`sortOrder` 控制左侧活动列表顺序；`downloads` 统计整场活动的照片下载次数。
-- `photo_items`：单张活动照片。通过 `activity_id` 关联 `photo_activities.id`，删除活动时照片记录会级联删除。
-
-用户通过 NetHub Accounts 的 OIDC Authorization Code + PKCE 登录。首次进入 Wiki 时按稳定 `sub` 创建本地成员，默认普通角色；用户名和显示名称只在建档时复制，之后 Wiki 资料独立维护。生产配置下旧本地注册、密码登录和修改密码接口返回 `410 Gone`。
-
-浏览器只持有 `HttpOnly + SameSite=Lax` 的不透明 Cookie，原始会话 token 不写入 JavaScript 存储；数据库只保存 token 的 SHA-256 摘要。普通退出只结束 Wiki 会话，Accounts 发来的签名 Back-Channel Logout 才会按 `sub`/`sid` 撤销相应会话。
-
-用户系统还提供公开资料、关注、黑名单和私信权限。项目成员不要求预先拥有账号：管理员在项目创建后的成员管理中录入姓名、负责人/成员角色及可选联系方式，系统会创建独立人员档案；需要关联站内账号时，由管理员在该 CAS 项目详情的成员卡片中直接绑定。普通用户不能自行认领。联系方式属于该成员在当前项目中的公开资料，不会自动复制到其他项目。系统也不会仅凭姓名自动跨项目合并人员，避免重名误绑。
-
-消息中心位于 `/messages.html`，侧栏仅包含“我的消息”“回复我的”“收到的赞”。所有一对一会话使用同一个私信列表；回复和点赞按时间倒序逐条展示，有效记录可定位原留言，原留言删除或隐藏后通知仍保留并显示失效提示：
-
-- 对方尚未回复、且当前没有关注发送者时，发送者每个北京时间自然日最多发送一条消息。
-- 对方回复过一次后永久解除每日限制；对方当前关注发送者时也不受该限制。
-- 支持未读数、已读位置、发送后五分钟内撤回、单方隐藏会话、举报和黑名单。
-- WebSocket 用一次性短期凭证推送实时事件，断线时前端使用短轮询兜底。
-
-首页只展示最新三条公告，并提供“全部公告”入口。`/announcements.html` 支持搜索和分页，每条公告都可进入独立详情页。公告、CAS 项目和普通资源共用一套两级留言区：登录用户可留言、回复任意楼层、点赞、删除自己的留言和举报他人留言；删除主留言后只隐藏正文，已有回复仍保留。黑名单关系不能通过留言回复绕过。
-
-资源中心采用“查看公开、下载需登录”的权限模型：未登录用户可以浏览资源列表、查看活动照片、打开照片放大预览和阅读 Yearbook 图片页面；点击普通资源文件、Yearbook PDF、活动照片批量下载或单张照片下载时必须登录。前端未登录点击下载会弹出 `抱歉，需要登陆` 并阻止下载。
-
-活动照片不再配置或保存压缩包。点击“下载全部照片”后，支持 File System Access API 的浏览器会请用户选择下载位置，再创建 `年份-活动名称` 文件夹并以 3 个并发任务逐张流式写入原图。该能力要求 HTTPS（localhost 例外），推荐使用最新版 Chrome 或 Edge。Safari、Firefox 或非安全上下文不支持目录选择时，前端会明确提示只能批量下载到浏览器默认下载目录，经用户确认后分批触发单文件下载。浏览器可能额外询问是否允许多个文件下载。每次至少成功保存或提交一张照片后，会增加一次 `photo_activities.downloads`；在放大弹窗里下载单张照片也会增加该统计。
-
-Yearbook 资源使用 `resources.resource_url` 指向 `public/` 下的一个目录，例如 `/uploads/yearbook/2026/`。目录内放所有页面图片和 PDF 文件；页面图片支持 `.jpg`、`.jpeg`、`.png`、`.webp`、`.gif`。封面不单独维护，自动使用目录内文件名自然升序的第一张图片，并复用活动照片的缩略图逻辑懒生成 `.thumbs/*.webp`。前台卡片使用该缩略图，进入 Yearbook 后会按文件名自然升序展示图片页面，每次显示两页并按两页翻页；双页阅读器优先加载缩略图，点开放大和下载仍使用原图。PDF 下载按钮使用目录内文件名自然升序的第一个 `.pdf`，建议命名为 `yearbook.pdf`。页面图片建议使用 `001.png`、`002.png`、`003.png` 这类带前导零的文件名，避免排序歧义。
-
-资源统计会由前台行为自动维护：点击卡片进入资源详情（包括“老师驾到”视频详情）、打开 Yearbook 阅读器或进入某个活动照片详情都会增加对应热度；所有新资源和新活动的热度固定从 0 开始，后台不提供人工填写入口。热度使用通用节流逻辑，窗口由 `RESOURCE_HOT_THROTTLE_SECONDS` 控制（默认 5 秒）。已登录用户点击普通资源链接、Yearbook PDF、Yearbook 单页图片、活动照片整包或活动单张照片下载会增加下载数，下载数不节流；未登录用户会被前端提示登录，不会增加下载数；后台预览和后台下载不计入统计。
-
-活动照片前台接口分为活动列表和单活动照片列表：`/api/photo-activities` 只返回活动摘要、第一项媒体的封面及照片、视频和媒体总数，进入某个活动后再请求 `/api/photo-activities/{activity_id}/photos` 获取混排的照片和视频（条目的 `type` 为 `image` 或 `video`）。目录只扫描直接子文件，图片和视频按文件名自然排序。目录扫描使用后端进程内缓存，`PHOTO_DIR_CACHE_MINUTES` 控制缓存有效期，单位是分钟；设置为 `0` 可关闭缓存。缩略图尺寸、WebP 质量、编码 method 和视频截帧超时均由 `.env` 的 `THUMBNAIL_*` / `VIDEO_THUMBNAIL_TIMEOUT_SECONDS` 控制，并保存为源文件旁的 `.thumbs/`；缩略图以完整源文件名加 `.image.webp` / `.video.webp` 命名，源文件更新后会自动重建，目录文件增删或修改会使扫描缓存失效。活动视频和本地老师视频使用 FFmpeg 提取第一帧，未安装 FFmpeg 或使用外部视频 URL 时不自动生成。前端静态服务支持单段 HTTP Range 请求并返回 `206 Partial Content`，使浏览器可以按需加载和跳转视频；本地 MP4 建议使用 FFmpeg `-movflags +faststart` 将 `moov` 索引放在媒体数据之前。
-
-活动照片支持 `.mp4`、`.mov`、`.mkv`、`.webm`、`.avi`、`.m4v` 视频。服务进程的 PATH 必须能找到 FFmpeg（可运行 `ffmpeg -version` 检查），否则视频显示播放占位图，无法自动截帧。进入活动后才生成完整媒体列表的缩略图；视频在与照片相同的弹窗中手动播放，直接使用原文件，不转码，浏览器无法解码时可下载原文件。单项与批量下载保留原文件扩展名。分类仍为“活动照片”，`photoCount` 为图片数，`videoCount` 为视频数，`mediaCount` 为总数；数量排序参数仍为 `photoCount`，按媒体总数排序。
+以 sql/schema.sql 为准。Wiki 仅缓存 sub、username、nickname 并维护本地角色和业务数据。个人主页、用户搜索、私信、评论、点赞、举报、认领和成员投稿均已移除。公告、资源与项目动态由管理员维护。
 
 ## 代码规范
 

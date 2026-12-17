@@ -12,7 +12,6 @@ import secrets
 import tempfile
 import time
 from datetime import datetime, timezone
-from sqlite3 import IntegrityError
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -22,12 +21,8 @@ from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from backend.config import settings
 from backend.auth import (
-    create_user,
     format_user,
     get_current_user,
-    hash_password,
-    validate_password,
-    validate_username,
 )
 from backend.database import get_db_connection
 from backend.data_transfer import (
@@ -38,11 +33,6 @@ from backend.data_transfer import (
     transfer_template,
     validate_transfer_document,
 )
-from backend.auth_rate_limit import (
-    get_auth_security_settings,
-    update_auth_security_settings,
-)
-from backend.avatars import delete_managed_avatar
 from backend.projects import (
     format_project,
     list_project_members,
@@ -56,7 +46,6 @@ from backend.project_assets import (
     normalize_asset_dir,
     normalize_project_updates,
     normalize_relative_image_path,
-    normalize_update_id,
 )
 from backend.resource_types import (
     ResourceTypeDefinition,
@@ -125,20 +114,6 @@ def require_admin_user(user: dict[str, Any] = Depends(get_current_user)) -> dict
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return user
 
-
-@router.get("/auth-security-settings")
-def admin_get_auth_security_settings(
-    _: dict[str, Any] = Depends(require_admin_user),
-):
-    return get_auth_security_settings()
-
-
-@router.patch("/auth-security-settings")
-def admin_update_auth_security_settings(
-    payload: dict[str, Any],
-    admin: dict[str, Any] = Depends(require_admin_user),
-):
-    return update_auth_security_settings(payload, admin_user_id=admin["id"])
 
 
 def _ensure_identifier(value: str) -> str:
@@ -903,9 +878,6 @@ async def create_project_update_record(
                 if not latest or latest["asset_dir"] != row["asset_dir"]:
                     raise HTTPException(409, "项目或资源目录已变更")
             write_update(conn, project_id, item, operator_id)
-            with conn.cursor() as cursor:
-                cursor.execute("INSERT INTO governance_audit(actor_id,action,details) VALUES(%s,%s,%s)",
-                               (operator_id, "update.publish", json.dumps({"projectId": project_id, "updateId": update_id})))
     except Exception:
         _cleanup_project_photo_files(created_files)
         raise
@@ -974,8 +946,6 @@ def admin_reorder_project_updates(
             for position, ident in enumerate(ids):
                 cursor.execute("UPDATE project_updates SET sort_order=%s WHERE id=%s", (position, f"{project_id}:{ident}"))
             cursor.execute("UPDATE projects SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (project_id,))
-            cursor.execute("INSERT INTO governance_audit(actor_id,action,details) VALUES(%s,%s,%s)",
-                           (_["id"], "update.reorder", json.dumps({"projectId": project_id, "updateIds": ids})))
     return _fetch_project(project_id)
 
 
@@ -998,11 +968,7 @@ async def admin_update_project_update(
         raise HTTPException(422, "图片列表无效") from None
     if not isinstance(requested, list) or not all(isinstance(value, str) for value in requested):
         raise HTTPException(422, "图片列表无效")
-    private_images = [value for value in requested if value.startswith("/api/content-media/")]
-    if not set(private_images).issubset(target["images"]):
-        raise HTTPException(422, "只能保留该动态原有的审核图片")
-    public_images = [value for value in requested if value not in private_images]
-    retained = [*_project_update_images_form(json.dumps(public_images), row["asset_dir"]), *private_images]
+    retained = _project_update_images_form(json.dumps(requested), row["asset_dir"])
     uploaded, created_files = await _store_project_update_photos(photos or [], row["asset_dir"], update_id)
     if not content.strip() and not retained and not uploaded:
         _cleanup_project_photo_files(created_files)
@@ -1015,8 +981,6 @@ async def admin_update_project_update(
                                (content.strip(), json.dumps([*retained,*uploaded]), _["id"], f"{project_id}:{update_id}", project_id))
                 if not cursor.rowcount:
                     raise HTTPException(409, "动态已被删除")
-                cursor.execute("INSERT INTO governance_audit(actor_id,action,details) VALUES(%s,%s,%s)",
-                               (_["id"], "update.edit", json.dumps({"projectId": project_id, "updateId": update_id})))
                 cursor.execute("UPDATE projects SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (project_id,))
     except Exception:
         _cleanup_project_photo_files(created_files)
@@ -1058,11 +1022,7 @@ def delete_project_update_record(
             if publisher["role"] not in {"admin", "leader"} and not is_author:
                 raise HTTPException(403, "只能删除自己的动态")
             cursor.execute("DELETE FROM project_updates WHERE id=%s", (row["id"],))
-            cursor.execute("UPDATE _private_content_submissions SET status='withdrawn',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND kind='update'", (update_id,))
-            cursor.execute("UPDATE _moderation_content_jobs SET state='cancelled',token='' WHERE submission_id=%s", (update_id,))
             cursor.execute("UPDATE projects SET updated_at=CURRENT_TIMESTAMP WHERE id=%s", (project_id,))
-            cursor.execute("INSERT INTO governance_audit(actor_id,action,details) VALUES(%s,%s,%s)",
-                           (publisher.get("userId"), "update.delete", json.dumps({"projectId": project_id, "updateId": update_id})))
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute("SELECT asset_dir FROM projects WHERE id=%s", (project_id,))
@@ -1176,7 +1136,7 @@ def admin_list_users(
     where_parts = ["deleted_at IS NULL"]
     params: list[Any] = []
     if search:
-        where_parts.append("(username LIKE %s OR display_name LIKE %s)")
+        where_parts.append("(username LIKE %s OR nickname LIKE %s)")
         keyword = f"%{search}%"
         params.extend([keyword, keyword])
     if role:
@@ -1197,44 +1157,13 @@ def admin_list_users(
     return {"data": [format_user(row) for row in rows]}
 
 
-@router.post("/users")
-def admin_create_user(payload: dict[str, Any], _: dict[str, Any] = Depends(require_admin_user)):
-    if settings.oidc_client_secret:
-        raise HTTPException(status_code=410, detail="请让用户先通过 NetHub Accounts 登录 Wiki")
-    username = str(payload.get("username") or "")
-    password = str(payload.get("password") or "")
-    role = payload.get("role") or "user"
-    if role not in {"admin", "user"}:
-        raise HTTPException(status_code=422, detail="角色只能是 admin 或 user")
-    user = create_user(
-        username=username,
-        password=password,
-        display_name=payload.get("displayName"),
-    )
-    if role != "user" or payload.get("isActive") is False:
-        with get_db_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE users
-                    SET role = %s, is_active = %s
-                    WHERE id = %s
-                    """,
-                    (role, 1 if payload.get("isActive", True) else 0, user["id"]),
-                )
-                cursor.execute("SELECT * FROM users WHERE id = %s", (user["id"],))
-                row = cursor.fetchone()
-        return format_user(row)
-    return user
-
-
 @router.patch("/users/{user_id}")
 def admin_update_user(
     user_id: int,
     payload: dict[str, Any],
     _: dict[str, Any] = Depends(require_admin_user),
 ):
-    allowed = {"role", "isActive", "displayName"}
+    allowed = {"role", "isActive"}
     unknown = sorted(set(payload) - allowed)
     if unknown:
         raise HTTPException(status_code=422, detail=f"字段不允许编辑：{', '.join(unknown)}")
@@ -1249,12 +1178,6 @@ def admin_update_user(
     if "isActive" in payload:
         updates.append("is_active = %s")
         params.append(1 if payload["isActive"] else 0)
-    if "displayName" in payload:
-        display_name = str(payload.get("displayName") or "").strip() or None
-        if display_name and len(display_name) > 80:
-            raise HTTPException(status_code=422, detail="姓名长度不能超过 80 位")
-        updates.append("display_name = %s")
-        params.append(display_name)
     if not updates:
         raise HTTPException(status_code=422, detail="请求体不能为空")
 
@@ -1281,99 +1204,6 @@ def admin_update_user(
             cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
             row = cursor.fetchone()
     return format_user(row)
-
-
-@router.delete("/users/{user_id}")
-def admin_delete_user(
-    user_id: int,
-    admin: dict[str, Any] = Depends(require_admin_user),
-):
-    if user_id == admin["id"]:
-        raise HTTPException(status_code=409, detail="不能删除当前登录的管理员账号")
-
-    old_avatar_url: str | None = None
-    with get_db_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute("SELECT * FROM users WHERE id = %s AND deleted_at IS NULL LIMIT 1", (user_id,))
-            target = cursor.fetchone()
-            if target is None:
-                raise HTTPException(status_code=404, detail="用户不存在")
-            if target["role"] == "admin" and target["is_active"]:
-                cursor.execute(
-                    """
-                    SELECT COUNT(*) AS total
-                    FROM users
-                    WHERE role = 'admin' AND is_active = 1 AND deleted_at IS NULL
-                    """
-                )
-                if cursor.fetchone()["total"] <= 1:
-                    raise HTTPException(status_code=409, detail="不能删除最后一个启用的管理员")
-
-            old_avatar_url = target.get("avatar_url")
-            tombstone_username = f"deleted_{user_id}_{secrets.token_hex(4)}"
-            delete_guard = """
-                EXISTS (
-                  SELECT 1 FROM users guarded_user
-                  WHERE guarded_user.id = %s AND guarded_user.deleted_at IS NULL
-                    AND (
-                      guarded_user.role <> 'admin' OR guarded_user.is_active <> 1
-                      OR (SELECT COUNT(*) FROM users
-                          WHERE role = 'admin' AND is_active = 1 AND deleted_at IS NULL) > 1
-                    )
-                )
-            """
-            results = conn.batch([
-                (
-                    f"UPDATE people SET user_id = NULL, status = 'provisional' WHERE user_id = %s AND {delete_guard}",
-                    (user_id, user_id),
-                ),
-                (
-                    f"DELETE FROM person_claims WHERE user_id = %s AND status = 'pending' AND {delete_guard}",
-                    (user_id, user_id),
-                ),
-                (
-                    f"DELETE FROM user_follows WHERE (follower_id = %s OR following_id = %s) AND {delete_guard}",
-                    (user_id, user_id, user_id),
-                ),
-                (
-                    f"DELETE FROM user_blocks WHERE (blocker_id = %s OR blocked_id = %s) AND {delete_guard}",
-                    (user_id, user_id, user_id),
-                ),
-                (
-                    f"""
-                    UPDATE auth_sessions
-                    SET revoked_at = %s
-                    WHERE user_id = %s AND revoked_at IS NULL AND {delete_guard}
-                    """,
-                    (int(time.time()), user_id, user_id),
-                ),
-                (
-                    f"""
-                    UPDATE users
-                    SET username = %s,
-                        password_hash = %s,
-                        display_name = NULL,
-                        avatar_url = NULL,
-                        bio = '',
-                        role = 'user',
-                        is_active = 0,
-                        campus_verified = 0,
-                        messaging_permission = 'nobody',
-                        last_seen_at = NULL,
-                        deleted_at = CURRENT_TIMESTAMP
-                    WHERE id = %s AND {delete_guard}
-                    """,
-                    (tombstone_username, f"deleted${secrets.token_hex(32)}", user_id, user_id),
-                ),
-            ])
-            if int((results[-1].get("meta") or {}).get("changes", 0)) == 0:
-                cursor.execute("SELECT id FROM users WHERE id = %s AND deleted_at IS NULL", (user_id,))
-                if cursor.fetchone() is None:
-                    raise HTTPException(status_code=404, detail="用户不存在")
-                raise HTTPException(status_code=409, detail="不能删除最后一个启用的管理员")
-
-    delete_managed_avatar(old_avatar_url)
-    return {"ok": True}
 
 
 @router.get("/resources")
