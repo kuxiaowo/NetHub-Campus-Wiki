@@ -389,7 +389,11 @@ def _initialize_database(database_path: Path) -> None:
                 connection.commit()
                 user_version = connection.execute("PRAGMA user_version").fetchone()["user_version"]
 
-            if user_version != 21:
+            if user_version == 21:
+                migration = _MIGRATIONS_PATH / "022_friend_links.sql"
+                connection.executescript(migration.read_text(encoding="utf-8"))
+                user_version = connection.execute("PRAGMA user_version").fetchone()["user_version"]
+            if user_version != 22:
                 raise RuntimeError("需要新版 Wiki 空数据库，请另设数据库路径并保留旧库。")
             _INITIALIZED_DATABASES.add(resolved_path)
         finally:

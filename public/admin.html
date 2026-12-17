@@ -7,11 +7,11 @@
   <link rel="icon" type="image/svg+xml" href="/assets/brand/favicon.svg" />
   <link rel="stylesheet" href="/css/styles.css?v=scroll-header" />
   <script src="/__nethub/client.js?v=1" defer></script>
-  <link rel="stylesheet" href="/css/ui-refresh.css?v=school1" />
+  <link rel="stylesheet" href="/css/ui-refresh.css?v=friend-links" />
   <link rel="stylesheet" href="/css/surfaces.css?v=profile-shadows" />
   <script src="/js/translations.js?v=single-ui"></script>
-  <script src="/js/translations-static.js?v=ui-bilingual-1"></script>
-  <script blocking="render" src="/js/i18n.js?v=scroll-distance"></script>
+  <script src="/js/translations-static.js?v=friend-links"></script>
+  <script blocking="render" src="/js/i18n.js?v=sticky-glass"></script>
 </head>
 <body>
   <main class="admin-shell">
@@ -30,6 +30,7 @@
         <button class="admin-nav-item" type="button" data-admin-view="projects" aria-pressed="false">CAS 项目管理</button>
         <button class="admin-nav-item" type="button" data-admin-view="resources" aria-pressed="false">资源管理</button>
         <button class="admin-nav-item" type="button" data-admin-view="community" aria-pressed="false">公告管理</button>
+        <button class="admin-nav-item" type="button" data-admin-view="links" aria-pressed="false">友链管理</button>
       </nav>
       <a class="button secondary admin-home-link" href="/index.html">返回前台</a>
     </aside>
@@ -40,7 +41,6 @@
           <h1>管理后台</h1>
           <p id="adminStatus">正在校验管理员身份...</p>
         </div>
-        <button id="adminLogout" class="button secondary compact" type="button">退出登录</button>
       </header>
 
       <section id="adminGate" class="card admin-gate">
@@ -74,6 +74,38 @@
           <div id="usersTable" class="admin-table-wrap"></div>
         </section>
 
+        <section class="admin-view" data-admin-panel="links">
+          <div class="admin-section-head">
+            <div><h2>友链管理</h2><p>控制 Wiki 导航和友链页的展示，不影响各网站登录。</p></div>
+            <a class="button secondary compact" href="/links.html" target="_blank" rel="noopener">查看友链页 ↗</a>
+          </div>
+          <div class="card link-settings">
+            <label class="link-row link-master">
+              <span><strong>显示友链页</strong><small>关闭后隐藏导航和全部友链，保留下方设置。</small></span>
+              <input type="checkbox" role="switch" data-link-key="page" disabled>
+            </label>
+            <label class="link-row">
+              <span><strong>TodoList</strong><small>todolist.nethub.wiki</small></span>
+              <input type="checkbox" role="switch" data-link-key="todo" disabled>
+            </label>
+            <label class="link-row">
+              <span><strong>TechX心情晴雨表</strong><small>sdgj.tech</small></span>
+              <input type="checkbox" role="switch" data-link-key="techx" disabled>
+            </label>
+            <label class="link-row">
+              <span><strong>Codex笔记中心</strong><small>codex.nethub.wiki</small></span>
+              <input type="checkbox" role="switch" data-link-key="cas" disabled>
+            </label>
+            <label class="link-row">
+              <span><strong>Compesistant</strong><small>compesistant.com</small></span>
+              <input type="checkbox" role="switch" data-link-key="compesistant" disabled>
+            </label>
+          </div>
+          <div class="link-feedback">
+            <span id="linkStatus" role="status"></span>
+            <button id="reloadLinks" type="button" class="button secondary compact" hidden>重新加载</button>
+          </div>
+        </section>
         <section class="admin-view" data-admin-panel="files">
           <div class="admin-section-head">
             <div>
@@ -379,6 +411,6 @@
   <script src="/js/config.js"></script>
   <script src="/js/api.js?v=school2"></script>
   <script src="/js/resource-ui.js?v=ui-bilingual-1"></script>
-  <script src="/js/admin.js?v=school2"></script>
+  <script src="/js/admin.js?v=friend-links"></script>
 </body>
 </html>

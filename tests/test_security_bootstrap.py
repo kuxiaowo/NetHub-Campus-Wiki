@@ -68,6 +68,21 @@ class AuthSecretValidationTest(unittest.TestCase):
 
 
 class SchemaSecurityTest(unittest.TestCase):
+    def test_link_settings_upgrade_preserves_v21_content(self):
+        from backend.database import _initialize_database
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.db"
+            db = sqlite3.connect(path)
+            try:
+                db.executescript("CREATE TABLE existing (id INTEGER); INSERT INTO existing VALUES(7); PRAGMA user_version = 21;")
+                _initialize_database(path)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+                self.assertEqual(db.execute("SELECT * FROM existing").fetchone(), (7,))
+                self.assertEqual(db.execute("SELECT * FROM friend_link_visibility").fetchall(), [])
+            finally:
+                db.close()
+
     def test_fresh_schema_contains_no_seed_data(self) -> None:
         sql_root = Path(__file__).resolve().parents[1] / "sql"
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -93,4 +108,4 @@ class SchemaSecurityTest(unittest.TestCase):
                 connection.close()
 
         self.assertEqual(counts, {table: 0 for table in counts})
-        self.assertEqual(version, 21)
+        self.assertEqual(version, 22)

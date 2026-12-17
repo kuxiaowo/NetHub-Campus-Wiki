@@ -777,9 +777,40 @@ function switchAdminView(view) {
   });
   if (view === 'users') loadUsers();
   if (view === 'community') loadCommunityAdmin();
+  if (view === 'links') syncFriendLinks();
   if (view === 'files') loadFiles();
   if (view === 'projects') loadProjectManagementView();
   if (view === 'resources') loadResourceManagementView();
+}
+
+async function syncFriendLinks(changed) {
+  const inputs = document.querySelectorAll('[data-link-key]');
+  const status = document.getElementById('linkStatus');
+  const retry = document.getElementById('reloadLinks');
+  if (status.getAttribute('aria-busy') === 'true') return;
+  status.setAttribute('aria-busy', 'true');
+  retry.hidden = true;
+  inputs.forEach(input => { input.disabled = true; });
+  setUiText(status, () => tr(changed ? '正在保存…' : '正在加载…'));
+  try {
+    const flags = changed
+      ? await adminEndpoint('/admin/friend-links/' + changed.dataset.linkKey, {
+        method: 'PATCH', body: JSON.stringify({ enabled: changed.checked }),
+      })
+      : await adminEndpoint('/admin/friend-links', { cache: 'no-store' });
+    inputs.forEach(input => {
+      input.checked = flags[input.dataset.linkKey];
+      input.disabled = false;
+    });
+    const anyVisible = flags.page && Array.from(inputs).some(input => input.dataset.linkKey !== 'page' && input.checked);
+    setUiText(status, () => tr(anyVisible ? '友链页已显示' : '友链页已隐藏'));
+  } catch {
+    if (changed) changed.checked = !changed.checked;
+    setUiText(status, () => tr('无法同步友链设置，请重新加载。'));
+    retry.hidden = false;
+  } finally {
+    status.setAttribute('aria-busy', 'false');
+  }
 }
 
 async function loadUsers() {
@@ -2070,11 +2101,6 @@ function bindAdminEvents() {
   document.querySelectorAll('[data-file-picker-close]').forEach((item) => {
     item.addEventListener('click', closeFilePicker);
   });
-  adminEls.adminLogout.addEventListener('click', async () => {
-    await request('/auth/logout', { method: 'POST' }).catch(() => null);
-    clearAuthSession();
-    window.location.href = '/index.html';
-  });
   adminEls.exportAllDataButton.addEventListener('click', () => {
     downloadAdminJson('/admin/data-export', 'nethub-data.json')
       .catch((error) => window.alert(error.message));
@@ -2105,6 +2131,10 @@ function bindAdminEvents() {
   });
 
   adminEls.refreshUsers.addEventListener('click', loadUsers);
+  document.getElementById('reloadLinks').addEventListener('click', () => syncFriendLinks());
+  document.querySelectorAll('[data-link-key]').forEach(input => {
+    input.addEventListener('change', () => syncFriendLinks(input));
+  });
   adminEls.userSearch.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') loadUsers();
   });
@@ -2439,7 +2469,6 @@ async function initAdmin() {
     status: adminQuery('#adminStatus'),
     gate: adminQuery('#adminGate'),
     workspace: adminQuery('#adminWorkspace'),
-    adminLogout: adminQuery('#adminLogout'),
     modal: adminQuery('#adminModal'),
     modalTitle: adminQuery('#adminModalTitle'),
     modalForm: adminQuery('#adminModalForm'),
