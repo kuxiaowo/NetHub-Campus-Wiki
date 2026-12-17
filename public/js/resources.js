@@ -20,7 +20,6 @@ const yearbookMeta = document.querySelector('#yearbookMeta');
 const yearbookPages = document.querySelector('#yearbookPages');
 const yearbookPrev = document.querySelector('#yearbookPrev');
 const yearbookNext = document.querySelector('#yearbookNext');
-const yearbookComments = document.querySelector('#yearbookComments');
 const downloadYearbook = document.querySelector('#downloadYearbook');
 const backToResources = document.querySelector('#backToResources');
 const photoModal = document.querySelector('#photoModal');
@@ -415,7 +414,6 @@ async function openYearbook(resourceId) {
     currentYearbook = result.data;
     currentYearbookPage = 0;
     renderYearbook();
-    await mountCommentSection(yearbookComments, 'resource', currentYearbook.resource.id);
   } catch (error) {
     setUiText(yearbookMeta, () => tr('Yearbook 加载失败'));
     yearbookPages.innerHTML = ui`<div class="empty error">${escapeHtml(error.message)}</div>`;

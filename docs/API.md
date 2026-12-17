@@ -32,8 +32,8 @@ window.CAMPUS_WIKI_CONFIG = {
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | `number` | 用户 ID |
-| `username` | `string` | 昵称/登录用户名 |
-| `displayName` | `string \| null` | 姓名 |
+| `username` | `string` | 学校分配的用户名 |
+| `displayName` | `string \| null` | 已生效的昵称 |
 | `role` | `"admin" \| "user"` | 用户角色，`admin` 为管理员，`user` 为普通用户 |
 | `isActive` | `boolean` | 账号是否启用 |
 | `createdAt` | `string \| null` | 创建时间 |
@@ -77,37 +77,6 @@ curl http://127.0.0.1:3100/api/auth/me \
 
 - `401 Unauthorized`：缺少会话、会话无效或已过期。
 - `403 Forbidden`：账号已被禁用。
-
-## PATCH /api/auth/me
-
-修改 Wiki 本地昵称。它不会修改 Accounts 的中央用户名。
-
-### 请求示例
-
-```bash
-curl -X PATCH http://127.0.0.1:3100/api/auth/me \
-  --cookie "campus_wiki_session=<opaque-session>" \
-  -H "Origin: http://127.0.0.1:3200" \
-  -H "Content-Type: application/json" \
-  -d "{\"username\":\"student02\"}"
-```
-
-### 请求字段
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `username` | `string` | 是 | 新昵称/登录用户名，3-32 位，只允许字母、数字和下划线 |
-
-### 成功响应
-
-返回更新后的 `User`，前端应同步刷新本地保存的当前用户信息。
-
-### 常见错误
-
-- `401 Unauthorized`：缺少会话、会话无效或已过期。
-- `403 Forbidden`：账号已被禁用。
-- `409 Conflict`：昵称已存在。
-- `422 Unprocessable Entity`：昵称格式不符合要求。
 
 ## GET /api/health
 
@@ -183,20 +152,7 @@ curl http://127.0.0.1:3100/api/announcements
 
 ## GET /api/announcements/{announcement_id}
 
-读取单条已发布公告的正文、作者、浏览量和留言数。默认每次读取会增加一次浏览量；内部检查可传 `track=false`。
-
-## 留言接口
-
-公告、项目和普通资源使用同一套两级留言接口。读取公开，写操作需要有效的 Wiki Cookie 会话。
-
-- `GET /api/comments?targetType=announcement|project|resource&targetId=1&sort=hot|latest&page=1&pageSize=10`：分页读取主留言及其全部回复。
-- `GET /api/comments/{comment_id}/context`：读取指定可见留言所属的完整回复线程，用于通知深链接定位。
-- `POST /api/comments`：发布留言；请求体为 `targetType`、`targetId`、`content`，回复时增加 `parentId`。
-- `DELETE /api/comments/{comment_id}`：软删除自己的留言；管理员也可删除。
-- `POST|DELETE /api/comments/{comment_id}/like`：点赞或取消点赞。
-- `POST /api/comments/{comment_id}/reports`：举报他人留言，请求体为 `{"reason":"..."}`。
-
-回复始终归入两级展示：回复某条回复时，`parentId` 指向被回复留言，`rootId` 仍指向主留言。删除主留言只清空正文，回复关系保留。双方任一方存在黑名单关系时，回复会返回 `403`。
+读取单条已发布公告的正文、作者、浏览量。默认每次读取会增加一次浏览量；内部检查可传 `track=false`。
 
 ## GET /api/meta
 
@@ -398,32 +354,6 @@ curl http://127.0.0.1:3100/api/projects/1
   "detail": "项目不存在"
 }
 ```
-
-## POST /api/projects/{project_id}/updates
-
-已绑定账号的项目成员或管理员发布项目动态。使用 `multipart/form-data`：
-
-- `content`：可选文字，最多 2000 个字符。
-- `photos`：可重复照片字段，支持一次多选，最多 9 张，单张不超过 5MB。
-
-`content` 和 `photos` 不能同时为空。未登录返回 `401`，非本项目已绑定成员返回 `403`。成功后返回最新项目详情。
-
-```bash
-curl -X POST http://127.0.0.1:3100/api/projects/1/updates \
-  --cookie "campus_wiki_session=<opaque-session>" \
-  -H "Origin: http://127.0.0.1:3200" \
-  -F "content=完成了本周的校园展示" \
-  -F "photos=@activity.jpg"
-```
-
-## DELETE /api/projects/{project_id}/updates/{update_id}
-
-动态作者可删除自己发布的动态，项目负责人和管理员可删除本项目任意动态。删除会同时：
-
-- 从 `projects.updates` JSON 数组中移除该动态；
-- 递归删除 `public/CAS/<项目>/updates/<动态ID>/` 中该动态上传的本地照片。
-
-为避免误删共享资源，管理员手动选择的、位于该动态专属目录之外的项目图片不会被删除。
 
 ## GET /api/resources/meta
 
@@ -678,47 +608,6 @@ curl http://127.0.0.1:3100/api/resources/meta
 - `401 Unauthorized`：未登录、token 无效或 token 已过期。
 - `404 Not Found`：文件不存在，或路径不在允许范围内。
 
-## 用户资料与关系
-
-以下用户关系接口需有效的 Wiki Cookie 会话；人员档案详情可公开读取：
-
-- `GET /api/users?search=`：搜索可私信的启用用户。
-- `GET /api/users/{user_id}`：用户公开资料、关注关系和已关联 CAS 项目。
-- `PATCH /api/users/me/profile`：修改 `displayName`、`avatarUrl`、`bio`、`messagingPermission`；`avatarUrl` 仅保留旧客户端兼容。
-- `POST /api/users/me/avatar`：上传 multipart 字段 `avatar`。支持 JPEG、PNG、WebP，最大 5 MB；服务端居中裁剪并输出 512×512 WebP。
-- `DELETE /api/users/me/avatar`：移除当前头像，并安全清理站内托管头像文件。
-- `POST|DELETE /api/users/{user_id}/follow`：关注或取消关注。
-- `POST|DELETE /api/users/{user_id}/block`：拉黑或解除拉黑；拉黑会移除双方关注关系。
-- `GET /api/people/{person_id}`：读取人员档案和参与项目。
-
-普通用户不能申请或修改人员档案的账号绑定。绑定只能由管理员在 CAS 项目详情的成员区域操作。
-
-`messagingPermission` 可取 `everyone`、`following`、`mutual`、`nobody`。
-
-## 私信接口
-
-- `POST /api/conversations`：使用 `targetUserId` 打开或创建一对一会话。
-- `GET /api/conversations`：读取当前用户的所有可见会话。
-- `GET /api/conversations/{id}/messages`：分页读取聊天记录。
-- `POST /api/conversations/{id}/messages`：发送 `text` 或 `project` 消息。
-- `POST /api/conversations/{id}/read`：更新当前用户的已读位置。
-- `DELETE /api/conversations/{id}`：仅为当前用户隐藏会话，不删除双方消息。
-- `POST /api/messages/{id}/recall`：发送者在五分钟内撤回消息。
-- `POST /api/messages/{id}/reports`：举报消息。
-- `GET /api/messages/unread-count`：读取私信未读数。
-- `POST /api/messages/stream-ticket`：创建 60 秒内有效且只能使用一次的实时连接凭证。
-- `WS /api/messages/ws?ticket=...`：接收 `message`、`read`、`recall` 实时事件。
-
-对方尚未回复、且当前没有关注发送者时，同一发送者对该用户每个北京时间自然日最多发送一条消息；超限返回 `429`。对方回复过一次后永久解除该限制，对方当前关注发送者时也不受限制。所有权限、黑名单和频率限制均由后端校验。
-
-## 留言互动通知接口
-
-- `GET /api/comment-notifications?kind=reply|like&page=1&pageSize=20`：分页读取回复或收到的赞，并返回本次分类快照的 `latestId`。
-- `POST /api/comment-notifications/read`：使用 `kind` 和 `throughId` 将该分类边界以内的通知标为已读。
-- `GET /api/message-center/unread-count`：返回 `{total, messages, replies, likes}`，供消息中心侧栏和全站消息角标使用。
-
-通知仅记录接口上线后的新互动，不回填历史。取消点赞和删除留言不会删除通知；重新点赞会复用原通知、更新时间并重新标记未读。自我回复和给自己的留言点赞不产生通知。
-
 ## 管理后台 API
 
 所有管理后台接口都以 `/api/admin` 开头，并且必须携带有效的 Wiki Cookie 会话。只有 Wiki 本地 `role=admin` 的成员可以访问；中央管理员不会自动获得该角色。未登录返回 `401 Unauthorized`，普通成员返回 `403 Forbidden`。带会话 Cookie 的写请求还必须提供与 `CORS_ORIGINS` 匹配的 `Origin`。
@@ -755,26 +644,14 @@ JSON 迁移覆盖 CAS 项目（含成员联系方式与动态）、普通资源�
 ### 用户管理
 
 - `GET /api/admin/users`：查询用户列表，支持 `search`、`role`、`isActive`。
-- `PATCH /api/admin/users/{user_id}`：更新用户姓名、权限和状态。只允许字段：`displayName`、`role`、`isActive`。
-- `DELETE /api/admin/users/{user_id}`：匿名化注销用户。禁止删除当前账号和最后一个启用管理员；历史留言和私信保留并显示为“已注销用户”。
+- PATCH /api/admin/users/{user_id} 仅接受 role 与 isActive。只能管理已登录过 Wiki 的成员。
 
-列表只包含至少访问过一次 Wiki 的本地成员，不显示全部中央账号。新成员由 OIDC 回调按 `sub` 自动创建，后台不提供本地密码账号创建入口。`role` 只能是 `admin` 或 `user`；停用成员会立即撤销其所有 Wiki 会话。`PATCH /api/admin/users/{user_id}` 中 `displayName` 传空字符串时保存为 `NULL`。
-
-### 公告与留言
+### 公告管理
 
 - `GET /api/admin/announcements`：读取全部已发布和已归档公告。
 - `POST /api/admin/announcements`：创建公告。字段为 `title`、`summary`、`content`、`status`、`isPinned`。
 - `PATCH /api/admin/announcements/{announcement_id}`：编辑公告，或在 `published`、`archived` 之间切换状态。
-- `DELETE /api/admin/announcements/{announcement_id}`：永久删除公告及其留言、回复、点赞、举报和通知。
-- `GET /api/admin/comment-reports?status=pending`：读取留言举报。
-- `PATCH /api/admin/comment-reports/{report_id}`：以 `rejected` 或 `dismissed` 处理；驳回可带 `note`。旧 `resolved` 状态保留供兼容，删除内容使用下方删除接口。
-- `DELETE /api/admin/comment-reports/{report_id}/content`：清空被举报留言正文、标记为已删除，并处理该留言的全部待审举报；没有可见回复时前台不显示该留言，有回复时保留“该留言已删除”占位，回复关系继续保留。
-- `GET /api/admin/message-reports?status=pending`：读取私信举报。
-- `GET /api/admin/message-reports/{report_id}/context`：读取被举报私信及前后各五条上下文消息，仅管理员可用。
-- `PATCH /api/admin/message-reports/{report_id}`：以 `rejected` 或 `dismissed` 处理举报；驳回可带 `note`。旧 `resolved` 状态保留供兼容。
-- `DELETE /api/admin/message-reports/{report_id}/content`：请求体传删除原因（与评论审核相同的 `reasons` 和 `note`），清空被举报私信并在双方会话中标记为已撤回，同时处理该消息的全部待审举报。
-- 删除或驳回会给举报人发送系统通知，忽略不会通知；通知只显示被举报内容的一行摘要。
-- 删除内容还会向内容作者发送删除通知；通知卡片只显示一行原文摘要，正文保持紧凑。
+- DELETE /api/admin/announcements/{announcement_id} 删除公告。
 
 ### CAS 项目管理
 

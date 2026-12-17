@@ -98,113 +98,6 @@ async function request(path, options = {}) {
   return response.json();
 }
 
-let communityFeatures = { comments: false, messages: false };
-let pendingFeatures;
-function applyCommunityFeatures(next) {
-  const previous = communityFeatures;
-  communityFeatures = { comments: next.comments === true, messages: next.messages === true };
-  for (const [name, enabled] of Object.entries(communityFeatures)) {
-    document.documentElement.toggleAttribute(`data-${name}-enabled`, enabled);
-  }
-  if (previous.comments !== communityFeatures.comments || previous.messages !== communityFeatures.messages) {
-    window.dispatchEvent(new CustomEvent('community-features-change', { detail: previous }));
-  }
-}
-function refreshCommunityFeatures() {
-  if (!pendingFeatures) {
-    pendingFeatures = request('/community-features').catch(() => ({}))
-      .then(applyCommunityFeatures).finally(() => { pendingFeatures = null; });
-  }
-  return pendingFeatures;
-}
-const communityFeaturesReady = refreshCommunityFeatures();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCommunityFeatures(); });
-window.setInterval(() => {
-  if (!document.hidden && document.querySelector('.comments-section, .messages-shell, #profileForm, #userProfile')) {
-    refreshCommunityFeatures();
-  }
-}, 15000);
-
-let turnstileScriptPromise;
-let turnstileSiteKeyPromise;
-
-function loadTurnstileScript() {
-  if (!turnstileScriptPromise) {
-    turnstileScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error(tr('人机验证组件加载失败，请重试')));
-      document.head.append(script);
-    }).catch((error) => {
-      turnstileScriptPromise = null;
-      throw error;
-    });
-  }
-  return turnstileScriptPromise;
-}
-
-async function getContentTurnstileToken(action, inlineHost = null) {
-  const config = await request('/turnstile/config');
-  if (config.sessionVerified) return null;
-  turnstileSiteKeyPromise = Promise.resolve(config.siteKey);
-  return getTurnstileToken(action, inlineHost);
-}
-
-async function getTurnstileToken(action, inlineHost = null) {
-  if (!turnstileSiteKeyPromise) {
-    turnstileSiteKeyPromise = request('/turnstile/config')
-      .then((config) => config.siteKey)
-      .catch((error) => {
-        turnstileSiteKeyPromise = null;
-        throw error;
-      });
-  }
-  const siteKey = await turnstileSiteKeyPromise;
-  if (!siteKey) throw new Error(tr('人机验证暂不可用'));
-  await loadTurnstileScript();
-  return new Promise((resolve, reject) => {
-    const previousFocus = inlineHost ? null : document.activeElement;
-    const host = inlineHost || document.createElement('div');
-    if (!inlineHost) {
-      host.className = 'turnstile-overlay';
-      host.innerHTML = ui`<div class="turnstile-dialog" role="dialog" aria-modal="true" aria-label="人机验证"><p>请完成人机验证后继续提交</p><div class="turnstile-widget"></div><button type="button" class="turnstile-cancel">取消</button></div>`;
-      document.body.append(host);
-      const cancel = host.querySelector('.turnstile-cancel');
-      cancel.addEventListener('click', () => finish(null, tr('已取消人机验证')));
-      cancel.focus();
-    }
-    let widgetId;
-    let settled = false;
-    const finish = (token, error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (widgetId !== undefined) window.turnstile.remove(widgetId);
-      if (!inlineHost) host.remove();
-      if (previousFocus?.isConnected) previousFocus.focus();
-      if (error) reject(new Error(error));
-      else resolve(token);
-    };
-    const timer = setTimeout(() => finish(null, tr('人机验证超时，请重试')), 240000);
-    try {
-      widgetId = window.turnstile.render(inlineHost || host.querySelector('.turnstile-widget'), {
-        sitekey: siteKey,
-        action,
-        size: 'normal',
-        appearance: 'always',
-        execution: 'render',
-        callback: (token) => finish(token),
-        'error-callback': () => finish(null, tr('人机验证失败，请重试')),
-        'expired-callback': () => finish(null, tr('人机验证已过期，请重试')),
-      });
-    } catch {
-      finish(null, tr('人机验证组件无法启动，请重试'));
-    }
-  });
-}
-
 function getAuthToken() {
   // Compatibility name used by page modules. The real credential is an
   // HttpOnly cookie and is deliberately unavailable to JavaScript.
@@ -252,56 +145,6 @@ document.addEventListener('error', (event) => {
   }
 }, true);
 
-let globalMessageBadgeTimer = null;
-
-function ensureSocialNav() {
-  const navLinks = document.querySelector('.nav-links');
-  navLinks?.querySelectorAll('a[href="/messages.html"]').forEach((link) => link.remove());
-}
-
-function messageNavMarkup() {
-  const isCurrentPage = window.location.pathname === '/messages.html';
-  return ui`
-    <a class="message-nav-link${isCurrentPage ? ' active' : ''}" href="/messages.html"
-      aria-label="消息中心"${isCurrentPage ? ' aria-current="page"' : ''}>
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M4 6.5h16v11H4z"></path>
-        <path d="m4.5 7 7.5 6 7.5-6"></path>
-      </svg>
-      <span class="message-nav-badge is-hidden">0</span>
-    </a>
-  `;
-}
-
-async function refreshGlobalMessageBadge() {
-  const badges = document.querySelectorAll('.message-nav-badge');
-  if (!badges.length) return;
-  if (!getAuthToken()) {
-    badges.forEach((badge) => {
-      badge.classList.add('is-hidden');
-      badge.closest('.message-nav-link')?.setAttribute('aria-label', tr('消息中心'));
-    });
-    return;
-  }
-  try {
-    const result = await request('/message-center/unread-count');
-    const total = Number(result.total || 0);
-    badges.forEach((badge) => {
-      badge.textContent = total > 99 ? '99+' : String(total);
-      badge.classList.toggle('is-hidden', !total);
-      badge.closest('.message-nav-link')?.setAttribute(
-        'aria-label',
-        total ? ut`消息中心，${total} 条未读消息` : tr('消息中心'),
-      );
-    });
-  } catch {
-    badges.forEach((badge) => {
-      badge.classList.add('is-hidden');
-      badge.closest('.message-nav-link')?.setAttribute('aria-label', tr('消息中心'));
-    });
-  }
-}
-
 function loginUser({ silent = false } = {}) {
   const currentUrl = new URL(window.location.href);
   const returnTo = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
@@ -317,13 +160,6 @@ function loginUser({ silent = false } = {}) {
 function changeCurrentUserPassword() {
   const accountsBaseUrl = window.CAMPUS_WIKI_CONFIG?.accountsBaseUrl || 'https://auth.nethub.wiki';
   window.open(`${accountsBaseUrl.replace(/\/$/, '')}/account`, '_blank', 'noopener,noreferrer');
-}
-
-async function updateCurrentUsername(username) {
-  return request('/auth/me', {
-    method: 'PATCH',
-    body: JSON.stringify({ username }),
-  });
 }
 
 async function refreshCurrentUser() {
@@ -647,22 +483,11 @@ function authDialogTemplate() {
       <section id="authPanel" class="auth-panel">
         <div id="authHead" class="auth-head">
           <h2>登录 NetHub</h2>
-          <p id="authHint">登录后可参与讨论。</p>
+          <p id="authHint">请使用学校分配的账号登录。</p>
         </div>
         <div id="authAccountState"></div>
         <form id="authLoginForm" class="auth-form">
-          <button class="button auth-submit" type="submit">登录或注册</button>
-        </form>
-        <form id="authPasswordForm" class="auth-form is-hidden">
-          <p>密码由 NetHub Accounts 统一管理。</p>
-          <button class="button auth-submit" type="submit">打开统一账号设置</button>
-        </form>
-        <form id="authUsernameForm" class="auth-form is-hidden">
-          <label>
-            <span class="sr-only">新昵称</span>
-            <input class="input" name="username" autocomplete="username" placeholder="新昵称" required minlength="3" maxlength="32" />
-          </label>
-          <button class="button auth-submit" type="submit">保存昵称</button>
+          <button class="button auth-submit" type="submit">统一登录</button>
         </form>
         <div id="authMessage" class="auth-message" aria-live="polite"></div>
       </section>
@@ -674,7 +499,6 @@ function initAuthNav() {
   const navbar = document.querySelector('.navbar');
   if (!navbar || document.querySelector('.auth-area')) return;
 
-  ensureSocialNav();
   const authArea = document.createElement('div');
   authArea.className = 'auth-area';
   navbar.appendChild(authArea);
@@ -684,14 +508,10 @@ function initAuthNav() {
   const authPanel = document.querySelector('#authPanel');
   const authHead = document.querySelector('#authHead');
   const loginForm = document.querySelector('#authLoginForm');
-  const passwordForm = document.querySelector('#authPasswordForm');
-  const usernameForm = document.querySelector('#authUsernameForm');
   const hint = document.querySelector('#authHint');
   const accountState = document.querySelector('#authAccountState');
   const message = document.querySelector('#authMessage');
   let currentUser = getStoredUser();
-  let passwordFormOpen = false;
-  let usernameFormOpen = false;
 
   authArea.addEventListener('click', (event) => {
     const trigger = event.target instanceof Element
@@ -705,24 +525,17 @@ function initAuthNav() {
     currentUser = user;
     if (!user) {
       authArea.innerHTML = ui`
-        ${messageNavMarkup()}
         <button class="auth-avatar logged-out" type="button" data-open-auth aria-label="打开账号面板">登</button>
       `;
-      refreshGlobalMessageBadge();
       return;
     }
 
     authArea.innerHTML = ui`
-      ${messageNavMarkup()}
       <button class="auth-avatar" type="button" data-open-auth aria-label="打开账号菜单">
         <span>${escapeHtml(userInitial(user))}</span>
         ${userAvatarImage(user)}
       </button>
     `;
-    refreshGlobalMessageBadge();
-    if (!globalMessageBadgeTimer) {
-      globalMessageBadgeTimer = window.setInterval(refreshGlobalMessageBadge, 30000);
-    }
   }
 
   function renderAccountState() {
@@ -731,19 +544,14 @@ function initAuthNav() {
       authHead.classList.remove('is-hidden');
       message.classList.add('is-hidden');
       accountState.innerHTML = '';
-      setUiText(hint, () => tr('登录后可参与讨论。'));
+      setUiText(hint, () => tr('请使用学校分配的账号登录。'));
       loginForm.classList.remove('is-hidden');
-      passwordForm.classList.add('is-hidden');
-      usernameForm.classList.add('is-hidden');
       return;
     }
 
     authPanel.classList.add('is-account-menu');
     authHead.classList.add('is-hidden');
-    message.classList.toggle('is-hidden', !passwordFormOpen && !usernameFormOpen);
     loginForm.classList.add('is-hidden');
-    passwordForm.classList.toggle('is-hidden', !passwordFormOpen);
-    usernameForm.classList.toggle('is-hidden', !usernameFormOpen);
     accountState.innerHTML = ui`
       <div class="auth-profile-summary">
         <span class="auth-profile-avatar" data-initial="${escapeHtml(userInitial(currentUser))}">
@@ -761,10 +569,6 @@ function initAuthNav() {
             <span>管理员后台</span><span class="auth-menu-arrow" aria-hidden="true">›</span>
           </a>`
         : ''}
-        <a class="auth-menu-item" href="/profile.html">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 21a7.5 7.5 0 0 1 15 0"></path></svg>
-          <span>个人中心</span><span class="auth-menu-arrow" aria-hidden="true">›</span>
-        </a>
         <button class="auth-menu-item auth-menu-account-button" type="button" data-account-center>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"></path></svg>
           <span>前往账户中心</span><span class="auth-menu-arrow" aria-hidden="true">›</span>
@@ -774,40 +578,8 @@ function initAuthNav() {
           <span>退出账号</span>
         </button>
       </nav>
-      <div class="auth-account-actions">
-        <button class="auth-password-toggle" type="button" data-toggle-username>
-          ${usernameFormOpen ? tr('收起修改昵称') : tr('修改昵称')}
-        </button>
-        <button class="auth-password-toggle" type="button" data-toggle-password>
-          ${passwordFormOpen ? tr('收起修改密码') : tr('修改密码')}
-        </button>
-      </div>
     `;
     accountState.querySelector('[data-account-center]')?.addEventListener('click', changeCurrentUserPassword);
-    accountState.querySelector('[data-toggle-username]')?.addEventListener('click', () => {
-      usernameFormOpen = !usernameFormOpen;
-      if (usernameFormOpen) {
-        passwordFormOpen = false;
-        usernameForm.username.value = currentUser.username || '';
-      } else {
-        usernameForm.reset();
-      }
-      message.textContent = '';
-      message.classList.remove('error');
-      renderAccountState();
-      updateAuthPanelPosition();
-      if (usernameFormOpen) usernameForm.username.focus();
-    });
-    accountState.querySelector('[data-toggle-password]')?.addEventListener('click', () => {
-      passwordFormOpen = !passwordFormOpen;
-      if (passwordFormOpen) usernameFormOpen = false;
-      if (!passwordFormOpen) passwordForm.reset();
-      message.textContent = '';
-      message.classList.remove('error');
-      renderAccountState();
-      updateAuthPanelPosition();
-      if (passwordFormOpen) passwordForm.querySelector('button')?.focus();
-    });
     accountState.querySelector('[data-logout]')?.addEventListener('click', async () => {
       await request('/auth/logout', { method: 'POST' }).catch(() => null);
       clearAuthSession();
@@ -815,10 +587,6 @@ function initAuthNav() {
         'campus-wiki-sso-suppressed-until',
         String(Date.now() + 10 * 60 * 1000),
       );
-      window.clearInterval(globalMessageBadgeTimer);
-      globalMessageBadgeTimer = null;
-      passwordFormOpen = false;
-      usernameFormOpen = false;
       renderUser(null);
       setMode('login');
     });
@@ -847,8 +615,6 @@ function initAuthNav() {
 
   function openAuthModal(nextMode, trigger) {
     if (currentUser) {
-      passwordFormOpen = false;
-      usernameFormOpen = false;
     }
     setMode(nextMode);
     updateAuthPanelPosition(trigger);
@@ -865,10 +631,6 @@ function initAuthNav() {
     modal.classList.remove('is-open');
     modal.setAttribute('aria-hidden', 'true');
     loginForm.reset();
-    passwordForm.reset();
-    usernameForm.reset();
-    passwordFormOpen = false;
-    usernameFormOpen = false;
     message.textContent = '';
     message.classList.remove('error');
   }
@@ -886,41 +648,10 @@ function initAuthNav() {
     loginUser();
   });
 
-  passwordForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    changeCurrentUserPassword();
-  });
-
-  usernameForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    setUiText(message, () => tr('正在修改昵称...'));
-    message.classList.remove('error');
-    const submit = usernameForm.querySelector('[type="submit"]');
-    submit.disabled = true;
-
-    try {
-      const formData = new FormData(usernameForm);
-      const username = String(formData.get('username') || '').trim();
-      const user = await updateCurrentUsername(username);
-      window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-      usernameFormOpen = false;
-      renderUser(user);
-      renderAccountState();
-      usernameForm.reset();
-      setUiText(message, () => tr('昵称已修改'));
-      message.classList.remove('error');
-    } catch (error) {
-      message.textContent = error.message;
-      message.classList.add('error');
-    } finally {
-      submit.disabled = false;
-    }
-  });
 
   window.addEventListener('nethub-language-change', () => {
     renderUser(currentUser);
     renderAccountState();
-    refreshGlobalMessageBadge();
   });
   renderUser(getStoredUser());
   refreshCurrentUser().then((user) => {

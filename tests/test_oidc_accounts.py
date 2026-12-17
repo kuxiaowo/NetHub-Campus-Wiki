@@ -121,51 +121,51 @@ class AccountsOidcTest(unittest.TestCase):
         self.assertNotIn("RETURNING", statements[1][0])
         self.assertEqual(statements[0][1], statements[1][1])
 
-    def test_sub_creates_one_local_member_without_later_profile_sync(self) -> None:
+    def test_sub_creates_one_local_member_with_profile_sync(self) -> None:
         with patch("backend.auth.settings", self.fake_settings):
             first = provision_oidc_user(
-                auth_sub="central-sub-1",
+                sub="central-sub-1",
                 preferred_username="central_name",
                 display_name="Central Name",
             )
             second = provision_oidc_user(
-                auth_sub="central-sub-1",
+                sub="central-sub-1",
                 preferred_username="renamed_centrally",
                 display_name="Changed Centrally",
             )
             collision = provision_oidc_user(
-                auth_sub="central-sub-2",
+                sub="central-sub-2",
                 preferred_username="central_name",
                 display_name="Other User",
             )
 
         self.assertEqual(first["id"], second["id"])
-        self.assertEqual(second["username"], "central_name")
-        self.assertEqual(second["displayName"], "Central Name")
+        self.assertEqual(second["username"], "renamed_centrally")
+        self.assertEqual(second["displayName"], "Changed Centrally")
         self.assertEqual(first["role"], "user")
         self.assertEqual(collision["role"], "user")
-        self.assertNotEqual(collision["username"], first["username"])
+        self.assertNotEqual(collision["id"], first["id"])
         set_admin_role("central-sub-1")
         with patch("backend.auth.settings", self.fake_settings):
             third = provision_oidc_user(
-                auth_sub="central-sub-1",
+                sub="central-sub-1",
                 preferred_username="another_central_name",
                 display_name="Another Central Name",
             )
         self.assertEqual(third["role"], "admin")
-        self.assertEqual(third["username"], "central_name")
+        self.assertEqual(third["username"], "another_central_name")
 
     def test_admin_is_explicitly_granted_by_central_sub(self) -> None:
         admin_settings = SimpleNamespace(**vars(self.fake_settings))
         admin_settings.wiki_admin_auth_subs = ("central-admin",)
         with patch("backend.auth.settings", admin_settings):
             admin = provision_oidc_user(
-                auth_sub="central-admin",
+                sub="central-admin",
                 preferred_username="site_admin",
                 display_name="Site Admin",
             )
             regular = provision_oidc_user(
-                auth_sub="first-visitor",
+                sub="first-visitor",
                 preferred_username="first_visitor",
                 display_name="First Visitor",
             )
@@ -176,12 +176,12 @@ class AccountsOidcTest(unittest.TestCase):
     def test_opaque_session_is_hashed_and_revocable_by_sid(self) -> None:
         with patch("backend.auth.settings", self.fake_settings):
             user = provision_oidc_user(
-                auth_sub="central-sub-session",
+                sub="central-sub-session",
                 preferred_username="session_user",
                 display_name="Session User",
             )
             token = create_session(
-                user["id"], auth_sub="central-sub-session", sid="central-session-id"
+                user["id"], sub="central-sub-session", sid="central-session-id"
             )
         with get_db_connection() as conn:
             with conn.cursor() as cursor:
@@ -442,19 +442,19 @@ class AccountsOidcTest(unittest.TestCase):
                     "/api/auth/login",
                     json={"username": "local_user", "password": "password123"},
                 )
-        self.assertEqual(register.status_code, 410)
-        self.assertEqual(login.status_code, 410)
+        self.assertEqual(register.status_code, 404)
+        self.assertEqual(login.status_code, 405)
 
     def test_backchannel_endpoint_revokes_matching_local_session(self) -> None:
         with patch("backend.auth.settings", self.fake_settings):
             user = provision_oidc_user(
-                auth_sub="central-backchannel-user",
+                sub="central-backchannel-user",
                 preferred_username="backchannel_user",
                 display_name="Backchannel User",
             )
             token = create_session(
                 user["id"],
-                auth_sub="central-backchannel-user",
+                sub="central-backchannel-user",
                 sid="central-backchannel-sid",
             )
         claims = {

@@ -11,14 +11,14 @@ class AdminRoleError(RuntimeError):
     pass
 
 
-def set_admin_role(auth_sub: str, *, enabled: bool = True) -> dict:
-    normalized = auth_sub.strip()
+def set_admin_role(sub: str, *, enabled: bool = True) -> dict:
+    normalized = sub.strip()
     if not normalized:
-        raise AdminRoleError("auth_sub 不能为空")
+        raise AdminRoleError("sub 不能为空")
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                "SELECT id, username, role, is_active, deleted_at FROM users WHERE auth_sub = %s",
+                "SELECT id, username, role, is_active, deleted_at FROM users WHERE sub = %s",
                 (normalized,),
             )
             user = cursor.fetchone()
@@ -35,11 +35,11 @@ def set_admin_role(auth_sub: str, *, enabled: bool = True) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="按中央 sub 管理 Wiki 本地管理员角色")
-    parser.add_argument("--auth-sub", required=True, help="NetHub Accounts 的稳定 sub")
+    parser.add_argument("--sub", "--auth-sub", required=True, help="NetHub Accounts 的稳定 sub")
     parser.add_argument("--revoke", action="store_true", help="撤销管理员角色")
     args = parser.parse_args()
     try:
-        user = set_admin_role(args.auth_sub, enabled=not args.revoke)
+        user = set_admin_role(args.sub, enabled=not args.revoke)
     except AdminRoleError as exc:
         print(f"操作失败：{exc}")
         return 1

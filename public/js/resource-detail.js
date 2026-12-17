@@ -1,7 +1,6 @@
 const resourceDetail = document.querySelector('#resourceDetail');
 const resourceDetailLayout = resourceDetail.closest('.content-detail-layout');
 const resourceBreadcrumb = document.querySelector('#resourceBreadcrumb');
-const resourceComments = document.querySelector('#resourceComments');
 const resourceParams = new URLSearchParams(window.location.search);
 const resourceId = resourceParams.get('id');
 const isAdminPreview = resourceParams.get('preview') === 'admin';
@@ -14,8 +13,6 @@ async function loadResourceDetail() {
     const target = new URL('/resources.html', window.location.origin);
     target.searchParams.set('yearbook', resource.id);
     if (isAdminPreview) target.searchParams.set('preview', 'admin');
-    const commentId = resourceParams.get('commentId');
-    if (commentId) target.searchParams.set('commentId', commentId);
     target.hash = window.location.hash;
     window.location.replace(`${target.pathname}${target.search}${target.hash}`);
     return;
@@ -80,10 +77,8 @@ async function loadResourceDetail() {
     }
     request(`/resources/${encodeURIComponent(resource.id)}/download`, { method: 'POST' }).catch(() => null);
   });
-  mountCommentSection(resourceComments, 'resource', resource.id);
 }
 
 loadResourceDetail().catch((error) => {
   resourceDetail.innerHTML = ui`<div class="empty error">${escapeHtml(error.message)}</div>`;
-  resourceComments.classList.add('is-hidden');
 });

@@ -2,15 +2,7 @@ const projectDetail = document.querySelector('#projectDetail');
 const detailBreadcrumb = document.querySelector('#detailBreadcrumb');
 const params = new URLSearchParams(window.location.search);
 const id = params.get('id');
-const projectUpdateModal = document.querySelector('#projectUpdateModal');
-const projectUpdateForm = document.querySelector('#projectUpdateForm');
-const projectUpdateContent = document.querySelector('#projectUpdateContent');
-const projectUpdatePhotos = document.querySelector('#projectUpdatePhotos');
-const projectUpdatePhotoSummary = document.querySelector('#projectUpdatePhotoSummary');
-const projectUpdateMessage = document.querySelector('#projectUpdateMessage');
-const projectUpdateSubmit = document.querySelector('#projectUpdateSubmit');
 let currentProject = null;
-let projectUpdateSubmitting = false;
 const MAX_PROJECT_UPDATE_PHOTO_BYTES = 5 * 1024 * 1024;
 
 const CAS_LABELS = [
@@ -205,7 +197,6 @@ function normalizeUpdates(project) {
         images,
         videos,
         likes: metricValue(item.likes, item.likeCount, item.likesCount, metrics.likes, metrics.likeCount, actions.likes, actions.likeCount),
-        comments: metricValue(item.comments, item.commentCount, item.commentsCount, metrics.comments, metrics.commentCount, actions.comments, actions.commentCount),
         shares: metricValue(item.shares, item.shareCount, item.sharesCount, metrics.shares, metrics.shareCount, actions.shares, actions.shareCount),
         canDelete: Boolean(item.canDelete),
       };
@@ -222,7 +213,6 @@ function normalizeUpdates(project) {
       images: [],
       videos: [],
       likes: null,
-      comments: null,
       shares: null,
       canDelete: false,
     };
@@ -279,7 +269,6 @@ function renderVideos(videos, title) {
 function renderUpdateActions(item) {
   const actions = [
     item.likes !== null ? [tr('赞'), item.likes] : null,
-    item.comments !== null ? [tr('评论'), item.comments] : null,
     item.shares !== null ? [tr('分享'), item.shares] : null,
   ].filter(Boolean);
   if (!actions.length) return '';
@@ -288,14 +277,12 @@ function renderUpdateActions(item) {
 
 function renderFeed(project) {
   const updates = normalizeUpdates(project);
-  const canCreateUpdate = Boolean(project.viewerPermissions?.canCreateUpdate);
   return ui`
     <section class="detail-panel feed-panel">
       <div class="detail-panel-head">
         <h2><span></span>CAS 动态</h2>
         <div class="detail-panel-actions">
           ${updates.length ? ui`<small>最新动态</small>` : ''}
-          ${canCreateUpdate ? ui`<button class="button compact" type="button" data-open-project-update>提交动态</button>` : ''}
         </div>
       </div>
       ${updates.length ? ui`
@@ -313,9 +300,6 @@ function renderFeed(project) {
                     <time>${item.date ? escapeHtml(formatDate(item.date)) : tr('发布时间未记录')}</time>
                   </div>
                 </div>
-                ${item.canDelete && item.id ? ui`
-                  <button class="feed-delete-button" type="button" data-delete-project-update="${escapeHtml(item.id)}">删除</button>
-                ` : ''}
               </header>
               ${item.content ? ui`<p>${escapeHtml(item.content)}</p>` : ''}
               ${renderMediaImages(item.images, project.name || tr('项目'))}
@@ -341,16 +325,11 @@ function bindDetailInteractions() {
 
   projectMembers.bind(projectDetail);
 
-  document.querySelector('[data-open-project-update]')?.addEventListener('click', openProjectUpdateModal);
-  document.querySelectorAll('[data-delete-project-update]').forEach((button) => {
-    button.addEventListener('click', deleteProjectUpdate);
-  });
 
 }
 
 function renderProject(project) {
   currentProject = project;
-  document.querySelector('#projectComments')?.classList.remove('is-hidden');
   document.title = `${project.name || tr('项目详情')} - NetHub Campus Wiki`;
   renderBreadcrumb(project);
   projectDetail.innerHTML = ui`
@@ -362,133 +341,9 @@ function renderProject(project) {
     </div>
   `;
   bindDetailInteractions();
-  mountCommentSection(document.querySelector('#projectComments'), 'project', project.id);
-}
-
-function setProjectUpdateMessage(message, isError = false) {
-  projectUpdateMessage.textContent = message;
-  projectUpdateMessage.classList.toggle('error', isError);
-}
-
-function resetProjectUpdateForm() {
-  projectUpdateForm.reset();
-  setUiText(projectUpdatePhotoSummary, () => tr('可一次多选，最多 9 张，单张不超过 5MB。'));
-  setProjectUpdateMessage('');
-}
-
-function openProjectUpdateModal() {
-  if (!currentProject?.viewerPermissions?.canCreateUpdate || projectUpdateSubmitting) return;
-  resetProjectUpdateForm();
-  projectUpdateModal.classList.add('is-open');
-  projectUpdateModal.setAttribute('aria-hidden', 'false');
-  document.body.classList.add('modal-open');
-  window.setTimeout(() => projectUpdateContent.focus(), 0);
-}
-
-function closeProjectUpdateModal() {
-  if (projectUpdateSubmitting) return;
-  projectUpdateModal.classList.remove('is-open');
-  projectUpdateModal.setAttribute('aria-hidden', 'true');
-  document.body.classList.remove('modal-open');
-  resetProjectUpdateForm();
-}
-
-function updateProjectPhotoSummary() {
-  const count = projectUpdatePhotos.files.length;
-  setUiText(projectUpdatePhotoSummary, () => count
-    ? ut`已选择 ${count} 张照片${count > 9 ? tr('，超过 9 张上限') : ''}`
-    : tr('可一次多选，最多 9 张，单张不超过 5MB。'));
-}
-
-async function deleteProjectUpdate(event) {
-  const button = event.currentTarget;
-  const updateId = cleanText(button.dataset.deleteProjectUpdate);
-  if (!currentProject || !updateId) return;
-  if (!window.confirm(tr('确定删除这条动态吗？动态照片也会从服务器永久删除。'))) return;
-
-  const oldText = button.textContent;
-  button.disabled = true;
-  setUiText(button, () => tr('删除中……'));
-  try {
-    const result = await request(
-      `/projects/${encodeURIComponent(currentProject.id)}/updates/${encodeURIComponent(updateId)}`,
-      { method: 'DELETE' },
-    );
-    if (result.data?.moderationStatus === 'published') {
-      const latest = await request(`/projects/${encodeURIComponent(currentProject.id)}?track=false`);
-      renderProject(latest.data);
-    } else {
-      window.alert(tr('动态已提交审核，通过后公开。可在个人中心查看状态或撤回。'));
-      renderProject(currentProject);
-    }
-  } catch (error) {
-    button.disabled = false;
-    button.textContent = oldText;
-    window.alert(error.message);
-  }
-}
-
-async function submitProjectUpdate(event) {
-  event.preventDefault();
-  if (projectUpdateSubmitting || !currentProject) return;
-
-  const content = projectUpdateContent.value.trim();
-  const photos = [...projectUpdatePhotos.files];
-  if (!content && !photos.length) {
-    setProjectUpdateMessage(tr('动态内容和照片不能同时为空。'), true);
-    return;
-  }
-  if (photos.length > 9) {
-    setProjectUpdateMessage(tr('每条动态最多上传 9 张照片。'), true);
-    return;
-  }
-  const oversizedPhoto = photos.find((photo) => photo.size > MAX_PROJECT_UPDATE_PHOTO_BYTES);
-  if (oversizedPhoto) {
-    setProjectUpdateMessage(ut`照片“${oversizedPhoto.name}”超过 5MB。`, true);
-    return;
-  }
-
-  const body = new FormData();
-  body.append('content', content);
-  photos.forEach((photo) => body.append('photos', photo));
-  projectUpdateSubmitting = true;
-  projectUpdateModal.classList.add('is-submitting');
-  projectUpdateSubmit.disabled = true;
-  setProjectUpdateMessage(tr('正在提交审核……'));
-  try {
-    const result = await request(`/projects/${encodeURIComponent(currentProject.id)}/updates`, {
-      method: 'POST',
-      body,
-    });
-    projectUpdateSubmitting = false;
-    projectUpdateModal.classList.remove('is-submitting');
-    projectUpdateSubmit.disabled = false;
-    closeProjectUpdateModal();
-    renderProject(result.data || currentProject);
-    document.querySelector('.feed-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } catch (error) {
-    projectUpdateSubmitting = false;
-    projectUpdateModal.classList.remove('is-submitting');
-    projectUpdateSubmit.disabled = false;
-    setProjectUpdateMessage(error.message, true);
-  }
-}
-
-function bindProjectUpdateComposer() {
-  projectUpdateForm?.addEventListener('submit', submitProjectUpdate);
-  projectUpdatePhotos?.addEventListener('change', updateProjectPhotoSummary);
-  document.querySelectorAll('[data-project-update-close]').forEach((item) => {
-    item.addEventListener('click', closeProjectUpdateModal);
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && projectUpdateModal?.classList.contains('is-open')) {
-      closeProjectUpdateModal();
-    }
-  });
 }
 
 function renderError(message) {
-  document.querySelector('#projectComments')?.classList.add('is-hidden');
   detailBreadcrumb.innerHTML = ui`<a href="/projects.html">项目库</a><span>无法加载</span>`;
   projectDetail.innerHTML = ui`
     <section class="card detail-state">
@@ -513,5 +368,4 @@ async function loadDetail() {
   }
 }
 
-bindProjectUpdateComposer();
 loadDetail();

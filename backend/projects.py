@@ -14,10 +14,7 @@ from backend.auth import central_avatar_url
 from backend.database import get_db_connection
 from backend.media import public_media_url
 from backend.project_assets import (
-    ProjectAssetError,
-    normalize_project_updates,
     project_icon_url,
-    public_updates,
 )
 from backend.view_tracking import can_track_view, mark_view_tracked
 
@@ -107,9 +104,7 @@ _PROJECT_MEMBERS_SQL = """
       p.avatar_url AS person_avatar_url,
       p.user_id,
       u.username,
-      u.display_name,
-      u.avatar_url AS user_avatar_url,
-      u.auth_sub AS user_auth_sub,
+      u.sub AS user_auth_sub,
       u.is_active
     FROM project_members pm
     JOIN people p ON p.id = pm.person_id
@@ -122,17 +117,16 @@ _PROJECT_MEMBERS_SQL = """
 """
 
 
-def _format_project_members(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _format_project_members(rows: list[dict[str, Any]], *, admin: bool = False) -> list[dict[str, Any]]:
     return [
         {
+            **({"registered": row.get("user_id") is not None,
+                "userId": row.get("user_id"), "username": row.get("username")} if admin else {}),
             "personId": row["person_id"],
             "name": row["display_name_snapshot"],
             "role": row["role"],
             "avatarUrl": central_avatar_url(row.get("user_auth_sub"))
             or public_media_url(row.get("person_avatar_url")),
-            "userId": row.get("user_id") if row.get("is_active") else None,
-            "username": row.get("username") if row.get("is_active") else None,
-            "registered": bool(row.get("user_id") and row.get("is_active")),
             "sortOrder": row.get("sort_order", 0),
             "contactType": row.get("contact_type"),
             "contactValue": row.get("contact_value"),
@@ -145,55 +139,7 @@ def list_project_members(project_id: int) -> list[dict[str, Any]]:
     with get_db_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(_PROJECT_MEMBERS_SQL, (project_id,))
-            return _format_project_members(cursor.fetchall())
-
-
-def project_update_publisher(
-    project_id: int,
-    user: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Return the trusted publisher identity for a project member or admin.
-
-    Membership is derived only from the administrator-maintained people binding;
-    a matching display name or a client-provided member list never grants access.
-    """
-
-    if user is None:
-        return None
-    if user.get("role") == "admin":
-        return {
-            "userId": user["id"],
-            "name": user.get("displayName") or user.get("username") or "管理员",
-            "role": "admin",
-        }
-
-    with get_db_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT pm.person_id, pm.display_name_snapshot, pm.role
-                FROM project_members pm
-                JOIN people p ON p.id = pm.person_id
-                WHERE pm.project_id = %s
-                  AND p.user_id = %s
-                  AND p.status <> 'archived'
-                ORDER BY
-                  CASE pm.role WHEN 'leader' THEN 0 ELSE 1 END,
-                  pm.sort_order ASC,
-                  pm.person_id ASC
-                LIMIT 1
-                """,
-                (project_id, user["id"]),
-            )
-            membership = cursor.fetchone()
-    if membership is None:
-        return None
-    return {
-        "personId": membership["person_id"],
-        "userId": user["id"],
-        "name": membership["display_name_snapshot"],
-        "role": membership["role"],
-    }
+            return _format_project_members(cursor.fetchall(), admin=True)
 
 
 def decorate_project_for_viewer(
@@ -202,22 +148,9 @@ def decorate_project_for_viewer(
 ) -> dict[str, Any]:
     """Attach server-derived create/delete permissions to a project detail."""
 
-    publisher = project_update_publisher(project["id"], user)
-    project["viewerPermissions"] = {"canCreateUpdate": publisher is not None}
-    can_delete_all = bool(publisher and publisher["role"] in {"admin", "leader"})
-    publisher_person_id = publisher.get("personId") if publisher else None
-    publisher_user_id = publisher["userId"] if publisher else None
+    project["viewerPermissions"] = {"canCreateUpdate": False}
     for update in project.get("updates", []):
-        if not isinstance(update, dict):
-            continue
-        update["canDelete"] = can_delete_all or bool(
-            (publisher_person_id and update.get("authorPersonId") == publisher_person_id)
-            or (
-                not update.get("authorPersonId")
-                and publisher_user_id
-                and update.get("authorUserId") == publisher_user_id
-            )
-        )
+        update["canDelete"] = False
     return project
 
 
@@ -229,9 +162,6 @@ def _delete_unused_provisional_people(cursor: Any) -> None:
           AND user_id IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM project_members pm WHERE pm.person_id = people.id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM person_claims pc WHERE pc.person_id = people.id
           )
         """
     )
@@ -424,7 +354,6 @@ def replace_project_members(project_id: int, members: list[dict[str, Any]]) -> N
                     DELETE FROM people
                     WHERE status = 'provisional' AND user_id IS NULL
                       AND NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.person_id = people.id)
-                      AND NOT EXISTS (SELECT 1 FROM person_claims pc WHERE pc.person_id = people.id)
                     """,
                     (),
                 ))

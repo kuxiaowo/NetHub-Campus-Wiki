@@ -1,6 +1,5 @@
 const announcementDetail = document.querySelector('#announcementDetail');
 const announcementBreadcrumb = document.querySelector('#announcementBreadcrumb');
-const announcementComments = document.querySelector('#announcementComments');
 const announcementId = new URLSearchParams(window.location.search).get('id');
 
 function announcementDetailDate(value) {
@@ -36,15 +35,13 @@ async function loadAnnouncementDetail() {
       <div class="announcement-detail-meta">
         <time>发布于 ${escapeHtml(announcementDetailDate(announcement.publishedAt))}</time>
         <span>浏览 ${escapeHtml(announcement.viewCount)}</span>
-        <span data-requires-comments>留言 ${escapeHtml(announcement.commentCount)}</span>
+
       </div>
     </header>
     <div class="announcement-content">${announcementParagraphs(announcement.content)}</div>
   `;
-  mountCommentSection(announcementComments, 'announcement', announcement.id);
 }
 
 loadAnnouncementDetail().catch((error) => {
   announcementDetail.innerHTML = ui`<div class="empty error">${escapeHtml(error.message)}</div>`;
-  announcementComments.classList.add('is-hidden');
 });

@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import mimetypes
-import os
 import shutil
 import threading
 import time

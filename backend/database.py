@@ -389,31 +389,8 @@ def _initialize_database(database_path: Path) -> None:
                 connection.commit()
                 user_version = connection.execute("PRAGMA user_version").fetchone()["user_version"]
 
-            for migration_version, migration_path in _migration_files():
-                if migration_version <= user_version:
-                    continue
-                if migration_version != user_version + 1:
-                    raise RuntimeError(
-                        f"数据库迁移版本不连续：当前 {user_version}，下一个文件是 {migration_path.name}"
-                    )
-                if migration_version == 20 and connection.execute("SELECT 1 FROM sqlite_master WHERE name='_sync_control'").fetchone():
-                    raise RuntimeError("已启用镜像的数据库须离线执行内容治理迁移")
-                if migration_version == 20:
-                    from backend.content_store import apply_governance_migration
-                    apply_governance_migration(connection, migration_path.read_text(encoding="utf-8"))
-                else:
-                    connection.executescript(migration_path.read_text(encoding="utf-8"))
-                migrated_version = connection.execute("PRAGMA user_version").fetchone()["user_version"]
-                if migrated_version != migration_version:
-                    raise RuntimeError(f"迁移 {migration_path.name} 未正确更新 user_version")
-                user_version = migrated_version
-
-            _backfill_project_members(connection)
-            _backfill_project_assets(connection)
-            connection.commit()
-            if user_version >= 20:
-                from backend.content_store import finalize_migration
-                finalize_migration(connection)
+            if user_version != 21:
+                raise RuntimeError("需要新版 Wiki 空数据库，请另设数据库路径并保留旧库。")
             _INITIALIZED_DATABASES.add(resolved_path)
         finally:
             connection.close()

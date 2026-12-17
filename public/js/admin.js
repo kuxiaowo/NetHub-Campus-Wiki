@@ -5,9 +5,7 @@ const adminState = {
   fileItems: [],
   picker: null,
   users: [],
-  messageReports: [],
   announcements: [],
-  commentReports: [],
   projectMetaLoaded: false,
   projectCategory: '',
   projectYear: '',
@@ -33,7 +31,6 @@ const adminState = {
   dragJustEnded: false,
   importDocument: null,
   importPreview: null,
-  securitySettings: null,
 };
 
 const adminEls = {};
@@ -779,73 +776,10 @@ function switchAdminView(view) {
     item.classList.toggle('active', item.dataset.adminPanel === view);
   });
   if (view === 'users') loadUsers();
+  if (view === 'community') loadCommunityAdmin();
   if (view === 'files') loadFiles();
   if (view === 'projects') loadProjectManagementView();
   if (view === 'resources') loadResourceManagementView();
-  if (view === 'community') loadCommunityAdmin();
-  if (view === 'security') loadSecuritySettings();
-}
-
-const SECURITY_SETTING_FIELDS = [
-  'loginIpLimit',
-  'adminLoginIpLimit',
-  'loginFailureLimit',
-  'loginFailureCooldownMinutes',
-  'registerHourlyLimit',
-  'registerDailyLimit',
-  'passwordChangeHourlyLimit',
-];
-
-function setSecuritySettingsMessage(message, isError = false) {
-  adminEls.securitySettingsMessage.textContent = message;
-  adminEls.securitySettingsMessage.classList.toggle('error-text', isError);
-}
-
-function fillSecuritySettingsForm(settings) {
-  SECURITY_SETTING_FIELDS.forEach((field) => {
-    adminEls.securitySettingsForm.elements[field].value = settings[field];
-  });
-}
-
-async function loadSecuritySettings() {
-  adminEls.saveSecuritySettings.disabled = true;
-  setSecuritySettingsMessage(tr('正在读取当前设置...'));
-  try {
-    const settings = await adminEndpoint('/admin/auth-security-settings');
-    adminState.securitySettings = settings;
-    fillSecuritySettingsForm(settings);
-    setSecuritySettingsMessage(
-      settings.updatedAt ? ut`当前设置最后更新于 ${adminUserCreatedTime(settings.updatedAt)}` : tr('已加载当前设置。'),
-    );
-  } catch (error) {
-    setSecuritySettingsMessage(error.message, true);
-  } finally {
-    adminEls.saveSecuritySettings.disabled = false;
-  }
-}
-
-async function saveSecuritySettings(event) {
-  event.preventDefault();
-  if (!adminEls.securitySettingsForm.reportValidity()) return;
-  const payload = {};
-  SECURITY_SETTING_FIELDS.forEach((field) => {
-    payload[field] = Number(adminEls.securitySettingsForm.elements[field].value);
-  });
-  adminEls.saveSecuritySettings.disabled = true;
-  setSecuritySettingsMessage(tr('正在保存...'));
-  try {
-    const settings = await adminEndpoint('/admin/auth-security-settings', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    adminState.securitySettings = settings;
-    fillSecuritySettingsForm(settings);
-    setSecuritySettingsMessage(tr('保存成功，新限制已即时生效。'));
-  } catch (error) {
-    setSecuritySettingsMessage(error.message, true);
-  } finally {
-    adminEls.saveSecuritySettings.disabled = false;
-  }
 }
 
 async function loadUsers() {
@@ -859,19 +793,15 @@ async function loadUsers() {
   adminEls.usersTable.innerHTML = renderAdminTable(
     [
       { key: 'id', label: 'ID' },
-      { key: 'username', label: tr('昵称') },
-      { key: 'displayName', label: tr('姓名') },
+      {key:'username',label:tr('用户名')}, {key:'displayName',label:tr('昵称')},
       { key: 'role', label: tr('角色'), render: (row) => adminText(roleLabel(row.role)) },
       { key: 'isActive', label: tr('状态'), render: (row) => row.isActive ? tr('启用') : tr('禁用') },
-      { key: 'isMuted', label: tr('本站发言'), render: (row) => row.isMuted ? adminText(ut`禁言：${row.muteReason || '查看处理记录'}；${row.mutedUntil ? new Date(row.mutedUntil * 1000).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai'}) : tr('永久')}`) : tr('正常') },
       { key: 'createdAt', label: tr('Wiki 档案创建时间（北京时间）'), render: (row) => adminText(adminUserCreatedTime(row.createdAt)) },
     ],
     adminState.users,
     (row) => ui`
       <div class="admin-inline-actions">
         <button class="button secondary compact" type="button" data-edit-user="${adminText(row.id)}">编辑</button>
-        ${Number(row.id) === Number(adminState.currentUser?.id) ? '' : ui`<button class="button secondary compact" type="button" data-mute-user="${adminText(row.id)}">${row.isMuted ? tr('解除禁言') : tr('本站禁言')}</button>`}
-        ${Number(row.id) === Number(adminState.currentUser?.id) ? '' : ui`<button class="button secondary compact danger" type="button" data-delete-user="${adminText(row.id)}">删除</button>`}
       </div>
     `,
   );
@@ -884,103 +814,14 @@ function announcementStatusLabel(status) {
   }[status] || status;
 }
 
-function commentTargetLink(report) {
-  const routes = {
-    announcement: '/announcement.html',
-    project: '/detail.html',
-    resource: '/resource.html',
-  };
-  const label = {
-    announcement: tr('公告'),
-    project: tr('项目'),
-    resource: tr('资源'),
-  }[report.targetType] || report.targetType;
-  const route = routes[report.targetType];
-  return route
-    ? ui`<a class="admin-table-link" href="${route}?id=${adminText(report.targetId)}&commentId=${adminText(report.commentId)}#comment-${adminText(report.commentId)}" target="_blank" rel="noopener">定位留言 #${adminText(report.commentId)}</a>`
-    : `${adminText(label)} #${adminText(report.targetId)}`;
-}
-
-function closeMessageReportContext() {
-  adminEls.messageReportModal.classList.remove('is-open');
-  adminEls.messageReportModal.setAttribute('aria-hidden', 'true');
-  adminEls.messageReportContext.innerHTML = '';
-}
-
-async function openMessageReportContext(reportId) {
-  adminEls.messageReportModal.classList.add('is-open');
-  adminEls.messageReportModal.setAttribute('aria-hidden', 'false');
-  adminEls.messageReportContext.innerHTML = ui`<div class="empty">正在加载消息上下文...</div>`;
-  try {
-    const result = await adminEndpoint(`/admin/message-reports/${encodeURIComponent(reportId)}/context`);
-    const context = result.data;
-    adminEls.messageReportContext.innerHTML = ui`
-      <p class="admin-report-reason"><strong>举报理由：</strong>${adminText(context.reason)}</p>
-      <div class="admin-report-message-list">
-        ${context.messages.map((message) => ui`
-          <article class="admin-report-message${message.reported ? ' reported' : ''}" id="admin-report-message-${adminText(message.id)}">
-            <header>
-              <strong>${adminText(message.sender.displayName || message.sender.username || '校园用户')}${message.reported ? tr(' · 被举报消息') : ''}</strong>
-              <time>${adminText(adminUserCreatedTime(message.createdAt))}</time>
-            </header>
-            <p>${message.recalled ? tr('消息已删除或撤回') : adminText(message.body || (message.project ? ut`CAS 项目：${message.project.name}` : ''))}</p>
-          </article>
-        `).join('')}
-      </div>
-    `;
-    adminEls.messageReportContext.querySelector('.admin-report-message.reported')?.scrollIntoView({ block: 'center' });
-  } catch (error) {
-    adminEls.messageReportContext.innerHTML = ui`<div class="empty error-text">${adminText(error.message)}</div>`;
-  }
-}
-
-async function deleteReportedComment(reportId) {
-  const report = adminState.commentReports.find(row => String(row.id) === String(reportId));
-  if (!report) return;
-  await window.NetHubModeration.deleteComment(report.commentId, loadCommunityAdmin);
-}
-
-async function deleteReportedMessage(reportId) {
-  const reasons = await window.NetHubModeration.chooseReasons();
-  if (!reasons) return;
-  await adminEndpoint(`/admin/message-reports/${reportId}/content`, { method: 'DELETE', body: JSON.stringify(reasons) });
-  closeMessageReportContext();
-  await loadCommunityAdmin();
-}
-
-async function rejectReport(type, reportId) {
-  const note = window.prompt(tr('请输入驳回理由（可留空，留空将显示“举报已被管理员驳回”。）'), '');
-  if (note === null) return;
-  await adminEndpoint(`/admin/${type}-reports/${reportId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: 'rejected', note }),
-  });
-  await loadCommunityAdmin();
-}
-
-async function ignoreReport(type, reportId) {
-  await adminEndpoint(`/admin/${type}-reports/${reportId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: 'dismissed' }),
-  });
-  await loadCommunityAdmin();
-}
-
 async function loadCommunityAdmin() {
-  const [announcementResult, reportResult, messageReportResult] = await Promise.all([
-    adminEndpoint('/admin/announcements'),
-    adminEndpoint('/admin/comment-reports?status=pending'),
-    adminEndpoint('/admin/message-reports?status=pending'),
-  ]);
+  const announcementResult = await adminEndpoint('/admin/announcements');
   adminState.announcements = announcementResult.data || [];
-  adminState.commentReports = reportResult.data || [];
-  adminState.messageReports = messageReportResult.data || [];
   adminEls.announcementsTable.innerHTML = renderAdminTable(
     [
       { key: 'title', label: tr('标题') },
       { key: 'status', label: tr('状态'), render: (row) => `${row.isPinned ? tr('置顶 · ') : ''}${adminText(announcementStatusLabel(row.status))}` },
       { key: 'viewCount', label: tr('浏览') },
-      { key: 'commentCount', label: tr('留言') },
       { key: 'publishedAt', label: tr('发布时间'), render: (row) => adminText(adminUserCreatedTime(row.publishedAt)) },
     ],
     adminState.announcements,
@@ -989,41 +830,6 @@ async function loadCommunityAdmin() {
         <button class="button secondary compact" type="button" data-edit-announcement="${adminText(row.id)}">编辑</button>
         ${row.status === 'published' ? ui`<button class="button secondary compact" type="button" data-archive-announcement="${adminText(row.id)}">归档</button>` : ''}
         <button class="button secondary compact danger" type="button" data-delete-announcement="${adminText(row.id)}">永久删除</button>
-      </div>
-    `,
-  );
-  adminEls.commentReportsTable.innerHTML = renderAdminTable(
-    [
-      { key: 'content', label: tr('留言内容'), render: (row) => adminText(row.content.length > 80 ? `${row.content.slice(0, 80)}…` : row.content) },
-      { key: 'targetType', label: tr('位置'), render: commentTargetLink },
-      { key: 'authorUsername', label: tr('作者'), render: (row) => `@${adminText(row.authorUsername)}` },
-      { key: 'reporterUsername', label: tr('举报人'), render: (row) => `@${adminText(row.reporterUsername)}` },
-      { key: 'reason', label: tr('理由') },
-      { key: 'createdAt', label: tr('时间'), render: (row) => adminText(adminUserCreatedTime(row.createdAt)) },
-    ],
-    adminState.commentReports,
-    (row) => ui`
-      <div class="admin-inline-actions">
-        <button class="button secondary compact danger" type="button" data-delete-reported-comment="${adminText(row.id)}">删除内容</button>
-        <button class="button compact" type="button" data-reject-comment-report="${adminText(row.id)}">驳回</button>
-        <button class="button secondary compact" type="button" data-ignore-comment-report="${adminText(row.id)}">忽略</button>
-      </div>
-    `,
-  );
-  adminEls.messageReportsTable.innerHTML = renderAdminTable(
-    [
-      { key: 'messageBody', label: tr('消息内容'), render: (row) => ui`<a href="#messageReportModal" data-view-message-report="${adminText(row.id)}">${row.messageRecalled ? tr('消息已删除或撤回') : adminText(row.messageBody || '查看消息上下文')}</a>` },
-      { key: 'senderUsername', label: tr('发送者'), render: (row) => `@${adminText(row.senderUsername)}` },
-      { key: 'reporterUsername', label: tr('举报人'), render: (row) => `@${adminText(row.reporterUsername)}` },
-      { key: 'reason', label: tr('举报理由') },
-      { key: 'createdAt', label: tr('举报时间'), render: (row) => adminText(adminUserCreatedTime(row.createdAt)) },
-    ],
-    adminState.messageReports,
-    (row) => ui`
-      <div class="admin-inline-actions">
-        <button class="button secondary compact danger" type="button" data-delete-reported-message="${adminText(row.id)}" ${row.messageRecalled ? tr('disabled title="消息已删除或撤回"') : ''}>删除内容</button>
-        <button class="button compact" type="button" data-reject-message-report="${adminText(row.id)}">驳回</button>
-        <button class="button secondary compact" type="button" data-ignore-message-report="${adminText(row.id)}">忽略</button>
       </div>
     `,
   );
@@ -1060,7 +866,7 @@ function openAnnouncementModal(announcement = {}) {
 }
 
 async function archiveAnnouncement(id) {
-  if (!window.confirm(tr('确认归档这条公告？归档后前台将不再显示，但留言数据会保留。'))) return;
+  if (!window.confirm(tr('确认归档这条公告？归档后前台将不再显示。'))) return;
   await adminEndpoint(`/admin/announcements/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ status: 'archived' }),
@@ -1069,7 +875,7 @@ async function archiveAnnouncement(id) {
 }
 
 async function deleteAnnouncement(id) {
-  if (!window.confirm(tr('确认永久删除这条公告及其全部留言？此操作无法恢复。'))) return;
+  if (!window.confirm(tr('确认永久删除这条公告？此操作无法恢复。'))) return;
   await adminEndpoint(`/admin/announcements/${id}`, { method: 'DELETE' });
   await loadCommunityAdmin();
 }
@@ -1088,34 +894,14 @@ function userFields(user = {}) {
     },
     { name: 'isActive', label: tr('启用账号'), type: 'checkbox', value: user.isActive ?? true },
   ];
-  if (user.id) {
-    return [
-      { name: 'displayName', label: tr('姓名'), value: user.displayName || '' },
-      ...permissionFields,
-    ];
-  }
-  return [
-    { name: 'username', label: tr('昵称'), value: user.username, required: true },
-    { name: 'displayName', label: tr('姓名'), value: user.displayName || '' },
-    { name: 'password', label: tr('密码（8-128 位）'), type: 'password', required: true, minLength: 8, maxLength: 128 },
-    ...permissionFields,
-  ];
+  return permissionFields;
 }
-
 function openUserModal(user) {
-  const isEdit = Boolean(user?.id);
-  openAdminModal(isEdit ? tr('编辑用户') : tr('新建用户'), userFields(user), async (payload) => {
-    if (isEdit) {
+  openAdminModal(tr('编辑用户'), userFields(user), async (payload) => {
       await adminEndpoint(`/admin/users/${user.id}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
-    } else {
-      await adminEndpoint('/admin/users', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-    }
     await loadUsers();
   });
 }
@@ -1311,14 +1097,6 @@ function normalizeAdminProjectUpdates(rawUpdates) {
 function projectUpdateAuthors(project) {
   return (Array.isArray(project.memberList) ? project.memberList : [])
     .filter((member) => member.personId);
-}
-
-async function deleteUser(id) {
-  const user = adminState.users.find((item) => String(item.id) === String(id));
-  const name = user?.displayName || user?.username || `#${id}`;
-  if (!window.confirm(ut`确认删除用户“${name}”？账号将匿名化且无法恢复，历史留言和私信会保留。`)) return;
-  await adminEndpoint(`/admin/users/${id}`, { method: 'DELETE' });
-  await loadUsers();
 }
 
 function projectAssetUrl(project, path) {
@@ -2326,7 +2104,6 @@ function bindAdminEvents() {
     setFileActionMessage(ut`已选择：${folderName}（${files.length} 个文件）`);
   });
 
-  adminEls.createUserButton?.addEventListener('click', () => openUserModal({ isActive: true, role: 'user' }));
   adminEls.refreshUsers.addEventListener('click', loadUsers);
   adminEls.userSearch.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') loadUsers();
@@ -2335,8 +2112,6 @@ function bindAdminEvents() {
   adminEls.userActiveFilter.addEventListener('change', loadUsers);
   adminEls.createAnnouncementButton.addEventListener('click', () => openAnnouncementModal({ status: 'published' }));
   adminEls.refreshCommunity.addEventListener('click', loadCommunityAdmin);
-  adminEls.refreshSecuritySettings.addEventListener('click', loadSecuritySettings);
-  adminEls.securitySettingsForm.addEventListener('submit', saveSecuritySettings);
 
   adminEls.createProjectButton.addEventListener('click', () => openProjectModal({}));
   adminEls.projectSearch.addEventListener('keydown', (event) => {
@@ -2441,19 +2216,12 @@ function bindAdminEvents() {
   adminEls.photoModalNext.addEventListener('click', () => shiftAdminPhotoModal(1));
 
   document.addEventListener('click', (event) => {
-    const contextLink = event.target.closest('a[data-view-message-report]');
-    if (contextLink) {
-      event.preventDefault();
-      openMessageReportContext(contextLink.dataset.viewMessageReport);
-      return;
-    }
     const target = event.target.closest('button');
     if (!target) return;
     if (adminState.dragJustEnded) return;
 
     if (target.dataset.adminModalClose !== undefined) closeAdminModal();
     if (target.dataset.filePickerClose !== undefined) closeFilePicker();
-    if (target.dataset.messageReportModalClose !== undefined) closeMessageReportContext();
     if (target.dataset.adminPhotoModalClose !== undefined) closeAdminPhotoModal();
     if (target.dataset.browseTarget) {
       openFilePicker(
@@ -2528,23 +2296,6 @@ function bindAdminEvents() {
     if (target.dataset.editUser) {
       openUserModal(adminState.users.find((item) => String(item.id) === target.dataset.editUser));
     }
-    if (target.dataset.muteUser) {
-      const row = adminState.users.find((item) => String(item.id) === target.dataset.muteUser);
-      const reason = window.prompt(tr('填写禁言或解除原因（必填，最多 500 字）'));
-      if (!reason?.trim()) return;
-      const duration = row.isMuted ? '0' : window.prompt(tr('期限：0 永久、1 天、7 天或 30 天'), '7');
-      if (duration === null) return;
-      if (!['0','1','7','30'].includes(duration)) { window.alert(tr('期限只能填写 0、1、7、30')); return; }
-      adminEndpoint(`/admin/users/${row.id}/mute`, {method:'POST',body:JSON.stringify({action:row.isMuted ? 'unmute' : 'mute',days:Number(duration),reason})})
-        .then(loadUsers).catch((error) => window.alert(error.message));
-    }
-    if (target.dataset.deleteUser) {
-      deleteUser(target.dataset.deleteUser).catch((error) => window.alert(error.message));
-    }
-    if (target.dataset.rejectCommentReport) rejectReport('comment', target.dataset.rejectCommentReport).catch((error) => window.alert(error.message));
-    if (target.dataset.ignoreCommentReport) ignoreReport('comment', target.dataset.ignoreCommentReport).catch((error) => window.alert(error.message));
-    if (target.dataset.rejectMessageReport) rejectReport('message', target.dataset.rejectMessageReport).catch((error) => window.alert(error.message));
-    if (target.dataset.ignoreMessageReport) ignoreReport('message', target.dataset.ignoreMessageReport).catch((error) => window.alert(error.message));
     if (target.dataset.editAnnouncement) {
       const announcement = adminState.announcements.find(
         (item) => String(item.id) === target.dataset.editAnnouncement,
@@ -2553,15 +2304,6 @@ function bindAdminEvents() {
     }
     if (target.dataset.archiveAnnouncement) {
       archiveAnnouncement(target.dataset.archiveAnnouncement).catch((error) => window.alert(error.message));
-    }
-    if (target.dataset.viewMessageReport) {
-      openMessageReportContext(target.dataset.viewMessageReport);
-    }
-    if (target.dataset.deleteReportedMessage) {
-      deleteReportedMessage(target.dataset.deleteReportedMessage).catch((error) => window.alert(error.message));
-    }
-    if (target.dataset.deleteReportedComment) {
-      deleteReportedComment(target.dataset.deleteReportedComment).catch((error) => window.alert(error.message));
     }
     if (target.dataset.deleteAnnouncement) {
       deleteAnnouncement(target.dataset.deleteAnnouncement).catch((error) => window.alert(error.message));
@@ -2701,8 +2443,6 @@ async function initAdmin() {
     modal: adminQuery('#adminModal'),
     modalTitle: adminQuery('#adminModalTitle'),
     modalForm: adminQuery('#adminModalForm'),
-    messageReportModal: adminQuery('#messageReportModal'),
-    messageReportContext: adminQuery('#messageReportContext'),
     filePickerModal: adminQuery('#filePickerModal'),
     filePickerTitle: adminQuery('#filePickerTitle'),
     pickCurrentFolder: adminQuery('#pickCurrentFolder'),
@@ -2723,21 +2463,14 @@ async function initAdmin() {
     previewDataImportButton: adminQuery('#previewDataImportButton'),
     confirmDataImportButton: adminQuery('#confirmDataImportButton'),
     dataImportResult: adminQuery('#dataImportResult'),
-    createUserButton: adminQuery('#createUserButton'),
     refreshUsers: adminQuery('#refreshUsers'),
     userSearch: adminQuery('#userSearch'),
     userRoleFilter: adminQuery('#userRoleFilter'),
     userActiveFilter: adminQuery('#userActiveFilter'),
     usersTable: adminQuery('#usersTable'),
-    messageReportsTable: adminQuery('#messageReportsTable'),
     createAnnouncementButton: adminQuery('#createAnnouncementButton'),
     refreshCommunity: adminQuery('#refreshCommunity'),
     announcementsTable: adminQuery('#announcementsTable'),
-    commentReportsTable: adminQuery('#commentReportsTable'),
-    securitySettingsForm: adminQuery('#securitySettingsForm'),
-    refreshSecuritySettings: adminQuery('#refreshSecuritySettings'),
-    saveSecuritySettings: adminQuery('#saveSecuritySettings'),
-    securitySettingsMessage: adminQuery('#securitySettingsMessage'),
     createProjectButton: adminQuery('#createProjectButton'),
     projectSearch: adminQuery('#projectAdminSearch'),
     projectYear: adminQuery('#adminProjectYear'),

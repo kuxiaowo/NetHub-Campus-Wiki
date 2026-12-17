@@ -131,9 +131,7 @@ function renderMembers(project) {
               </span>
               <div class="member-body">
                 <div class="member-title">
-                  ${member.userId
-                    ? ui`<a href="/user.html?id=${encodeURIComponent(member.userId)}"><strong>${escapeHtml(member.name)}</strong></a>`
-                    : ui`<strong>${escapeHtml(member.name)}</strong>`}
+                  <strong>${escapeHtml(member.name)}</strong>
                   ${member.role ? ui`<span>${memberRoleMarkup(member.role)}</span>` : ''}
                 </div>
                 ${member.info ? ui`<p>${escapeHtml(member.info)}</p>` : ''}

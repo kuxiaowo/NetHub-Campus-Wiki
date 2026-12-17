@@ -44,9 +44,6 @@ class FrontendServerTest(unittest.TestCase):
 
     def test_social_pages_and_preview_asset_are_served(self) -> None:
         for path in (
-            "/messages.html",
-            "/profile.html",
-            "/user.html",
             "/announcements.html",
             "/announcement.html",
             "/resource.html",
@@ -61,23 +58,17 @@ class FrontendServerTest(unittest.TestCase):
         self.assertEqual(content_type, "image/png")
         self.assertGreater(len(body), 100_000)
 
-        for path in ("/js/comments.js", "/js/announcements.js", "/js/announcement.js", "/js/resource-detail.js"):
+        for path in ("/js/announcements.js", "/js/announcement.js", "/js/resource-detail.js"):
             status, body, content_type = self.fetch(path)
             self.assertEqual(status, 200)
             self.assertIn(content_type, {"application/javascript", "text/javascript"})
             self.assertGreater(len(body), 100)
 
-        status, body, content_type = self.fetch("/messages.html")
-        self.assertEqual(status, 200)
-        self.assertEqual(content_type, "text/html")
-        self.assertIn("我的消息".encode("utf-8"), body)
-        self.assertIn("回复我的".encode("utf-8"), body)
-        self.assertIn("收到的赞".encode("utf-8"), body)
-
-        status, body, _ = self.fetch("/js/comments.js")
-        self.assertIn(b"comment-like-button", body)
-        self.assertIn(b"/context", body)
-        self.assertNotIn("赞 ${comment.likeCount".encode("utf-8"), body)
+        from urllib.error import HTTPError
+        for path in ("/messages.html", "/user.html", "/profile.html", "/js/comments.js"):
+            with self.assertRaises(HTTPError) as caught:
+                self.fetch(path)
+            self.assertEqual(caught.exception.code, 404)
 
     def test_runtime_api_config(self) -> None:
         status, body, content_type = self.fetch("/js/config.js")
@@ -204,8 +195,6 @@ class FrontendServerTest(unittest.TestCase):
     def test_member_binding_is_admin_only_and_nested_in_project_details(self) -> None:
         _, detail_page, _ = self.fetch("/detail.html")
         _, detail_script, _ = self.fetch("/js/detail.js")
-        _, user_page, _ = self.fetch("/user.html")
-        _, user_script, _ = self.fetch("/js/user.js")
         _, stylesheet, _ = self.fetch("/css/styles.css")
         self.assertNotIn("尚未注册".encode("utf-8"), detail_script)
         self.assertNotIn("认领档案".encode("utf-8"), detail_script)
@@ -216,38 +205,19 @@ class FrontendServerTest(unittest.TestCase):
         self.assertNotIn("发私信".encode("utf-8"), detail_script)
         self.assertNotIn(b"/messages.html?targetUserId=", detail_script)
         self.assertIn(b".detail-state.is-hidden", stylesheet)
-        self.assertNotIn("已关联校园档案".encode("utf-8"), user_page)
-        self.assertNotIn("已关联校园档案".encode("utf-8"), user_script)
-        self.assertIn(b'id="projectUpdateModal"', detail_page)
-        self.assertIn(b'id="projectUpdateForm"', detail_page)
-        self.assertIn(b"viewerPermissions?.canCreateUpdate", detail_script)
-        self.assertIn(b"/updates`,", detail_script)
-        self.assertIn(b"body.append('photos'", detail_script)
-        self.assertIn(b"data-delete-project-update", detail_script)
-        self.assertIn(b"method: 'DELETE'", detail_script)
-        self.assertIn(b"MAX_PROJECT_UPDATE_PHOTO_BYTES = 5 * 1024 * 1024", detail_script)
-        self.assertIn(b"boundMember.name", detail_script)
-        self.assertIn(b"multiple", detail_page)
-        self.assertIn("5MB".encode("utf-8"), detail_page)
-
-        _, profile_page, _ = self.fetch("/profile.html")
-        _, profile_script, _ = self.fetch("/js/profile.js")
-        self.assertNotIn("已关联校园档案".encode("utf-8"), profile_page)
-        self.assertNotIn(b"profileVerified", profile_script)
-        self.assertNotIn("CAS 档案认领".encode("utf-8"), profile_page)
-        self.assertNotIn(b"claimList", profile_page)
-        self.assertNotIn(b"/people/me/claims", profile_script)
+        self.assertNotIn(b'id="projectUpdateModal"', detail_page)
+        self.assertNotIn(b"viewerPermissions?.canCreateUpdate", detail_script)
 
         _, admin_page, _ = self.fetch("/admin.html")
         _, admin_script, _ = self.fetch("/js/admin.js")
         self.assertNotIn(b'data-admin-view="people"', admin_page)
         self.assertNotIn("人员与认领".encode("utf-8"), admin_page)
-        self.assertIn(b'id="messageReportsTable"', admin_page)
-        self.assertIn(b'id="messageReportModal"', admin_page)
-        self.assertIn(b"commentId=", admin_script)
-        self.assertIn(b"data-view-message-report", admin_script)
-        self.assertIn(b"data-delete-reported-comment", admin_script)
-        self.assertIn(b"data-delete-reported-message", admin_script)
+        self.assertNotIn(b'id="messageReportsTable"', admin_page)
+        self.assertNotIn(b'id="messageReportModal"', admin_page)
+        self.assertNotIn(b"commentId=", admin_script)
+        self.assertNotIn(b"data-view-message-report", admin_script)
+        self.assertNotIn(b"data-delete-reported-comment", admin_script)
+        self.assertNotIn(b"data-delete-reported-message", admin_script)
         self.assertNotIn(b"data-review-comment-report", admin_script)
         self.assertNotIn("隐藏并处理".encode("utf-8"), admin_script)
         self.assertIn(b"data-bind-project-member", admin_script)
@@ -271,7 +241,7 @@ class FrontendServerTest(unittest.TestCase):
         self.assertIn(b"projectMembers.render(result.data)", about_script)
         _, member_script, member_script_type = self.fetch("/js/members.js")
         self.assertIn(member_script_type, {"application/javascript", "text/javascript"})
-        self.assertIn(b"/user.html?id=", member_script)
+        self.assertNotIn(b"/user.html?id=", member_script)
         self.assertIn(b"member.contactValue", member_script)
         self.assertNotIn(b"data-bind-project-member", about_page)
         self.assertIn("产品 03 · 联合项目".encode("utf-8"), about_page)
@@ -361,10 +331,7 @@ class FrontendServerTest(unittest.TestCase):
             "/links.html",
             "/announcement.html",
             "/announcements.html",
-            "/messages.html",
-            "/profile.html",
             "/resource.html",
-            "/user.html",
         ):
             status, body, content_type = self.fetch(path)
             self.assertEqual(status, 200)
@@ -431,7 +398,7 @@ class FrontendServerTest(unittest.TestCase):
         _, detail_script, _ = self.fetch("/js/resource-detail.js")
         self.assertIn(b"ResourceUI.resourceCard", resource_script)
         self.assertIn(b"ResourceUI.activityCard", resource_script)
-        self.assertIn(b"mountCommentSection(yearbookComments, 'resource'", resource_script)
+        self.assertNotIn(b"mountCommentSection(yearbookComments, 'resource'", resource_script)
         self.assertIn(b"ResourceUI.resourceCard", admin_script)
         self.assertIn(b"ResourceUI.activityCard", admin_script)
         self.assertNotIn(b"<video", resource_script)
@@ -441,7 +408,7 @@ class FrontendServerTest(unittest.TestCase):
         self.assertIn(b"is-video-detail", detail_script)
         self.assertIn(b"?track=false", detail_script)
         self.assertIn(b"window.location.replace", detail_script)
-        self.assertIn(b"target.searchParams.set('commentId'", detail_script)
+        self.assertNotIn(b"target.searchParams.set('commentId'", detail_script)
         self.assertNotIn("打开 Yearbook".encode("utf-8"), detail_script)
         self.assertIn(b"preview=admin", admin_script)
         self.assertIn(b"downloadFilesToSelectedDirectory", shared_script)
@@ -469,8 +436,8 @@ class FrontendServerTest(unittest.TestCase):
         self.assertIn(b"activityFields(activity, { includeCategory: !isEdit })", admin_script)
         self.assertNotIn(b"closeAdminModal();\n      setTimeout(() => openResourceModal", admin_script)
         self.assertNotIn("查看详情与留言".encode("utf-8"), resource_script)
-        self.assertIn(b'id="yearbookComments"', resource_page)
-        self.assertIn(b'/js/comments.js', resource_page)
+        self.assertNotIn(b'id="yearbookComments"', resource_page)
+        self.assertNotIn(b"/js/comments.js", resource_page)
 
         self.assertNotIn(b'id="photoFilters"', resource_page)
         self.assertNotIn("选择活动".encode("utf-8"), resource_page)
@@ -482,23 +449,11 @@ class FrontendServerTest(unittest.TestCase):
         self.assertNotIn(b"data-resource-view-id", resource_script)
         self.assertNotIn(b"trackResourceView", resource_script)
 
-    def test_avatar_user_deletion_and_announcement_controls_are_served(self) -> None:
-        _, profile_page, _ = self.fetch("/profile.html")
-        _, profile_script, _ = self.fetch("/js/profile.js")
+    def test_admin_announcement_controls_are_served(self) -> None:
         _, admin_script, _ = self.fetch("/js/admin.js")
-        _, comments_script, _ = self.fetch("/js/comments.js")
-        _, messages_script, _ = self.fetch("/js/messages.js")
-
-        self.assertNotIn(b'id="profileAvatarInput"', profile_page)
-        self.assertNotIn(b'id="profileAvatarUpload"', profile_page)
-        self.assertNotIn("头像地址".encode("utf-8"), profile_page)
-        self.assertNotIn(b"/users/me/avatar", profile_script)
-        self.assertIn(b"https://auth.nethub.wiki/account", profile_page)
-        self.assertIn(b"data-delete-user", admin_script)
+        self.assertNotIn(b"data-delete-user", admin_script)
         self.assertIn(b"data-delete-announcement", admin_script)
         self.assertNotIn(b"{ value: 'draft'", admin_script)
-        self.assertIn(b"comment.author.deleted", comments_script)
-        self.assertIn(b"otherUser?.deleted", messages_script)
 
 
 if __name__ == "__main__":
